@@ -7,10 +7,16 @@ import 'package:image_picker/image_picker.dart';
 
 import '../src/rust/api.dart';
 import '../src/rust/processor.dart';
+import 'home_shell.dart';
 import 'result_screen.dart';
 
 class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
+  final EnhancePreset initialPreset;
+
+  const CameraScreen({
+    super.key,
+    this.initialPreset = EnhancePreset.natural,
+  });
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -276,7 +282,7 @@ class _CameraScreenState extends State<CameraScreen>
       _progressStage = 'Preparing photo...';
     });
 
-    const initialPreset = EnhancePreset.natural;
+    final initialPreset = widget.initialPreset;
     const initialStrength = 0.85;
 
     final stream = enhancePhotoWithProgress(
@@ -310,6 +316,16 @@ class _CameraScreenState extends State<CameraScreen>
               ),
             ),
           );
+          if (mounted) {
+            Navigator.of(context).pop(
+              CapturedSessionItem(
+                rawBytes: rawBytes,
+                output: out,
+                preset: initialPreset,
+                timestamp: DateTime.now(),
+              ),
+            );
+          }
         }
       },
       onError: (e) {
@@ -499,6 +515,11 @@ class _CameraScreenState extends State<CameraScreen>
           right: 16,
           child: Row(
             children: [
+              _CircleIconButton(
+                icon: Icons.arrow_back_ios_new_rounded,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,

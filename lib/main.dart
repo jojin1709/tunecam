@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'screens/camera_screen.dart';
+import 'screens/home_shell.dart';
 import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 
@@ -13,9 +13,9 @@ Future<void> main() async {
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF0A0A0C),
-      systemNavigationBarIconBrightness: Brightness.light,
+      statusBarIconBrightness: Brightness.dark,
+      systemNavigationBarColor: Colors.white,
+      systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
 
@@ -39,16 +39,16 @@ class TuneCamApp extends StatelessWidget {
       title: 'TuneCam',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0A0A0C),
-        colorScheme: const ColorScheme.dark(
-          primary: accent,
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: const Color(0xFFF5F6F8),
+        colorScheme: const ColorScheme.light(
+          primary: Color(0xFF0F1115),
           secondary: accent,
-          surface: Color(0xFF141418),
+          surface: Colors.white,
         ),
         useMaterial3: true,
       ),
-      home: const CameraScreen(),
+      home: const HomeShell(),
     );
   }
 }
