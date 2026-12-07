@@ -23,12 +23,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android NDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK 27
         run: |
-          sdkmanager "ndk;27.2.12479018"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.2.12479018"
 
       - name: Set up Rust & Android targets
         uses: dtolnay/rust-toolchain@stable
