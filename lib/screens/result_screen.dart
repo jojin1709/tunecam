@@ -12,6 +12,7 @@ class ResultScreen extends StatefulWidget {
   final EnhanceOutput initialOutput;
   final EnhancePreset initialPreset;
   final double initialStrength;
+  final bool initialUseAiAutoLight;
 
   const ResultScreen({
     super.key,
@@ -19,6 +20,7 @@ class ResultScreen extends StatefulWidget {
     required this.initialOutput,
     required this.initialPreset,
     required this.initialStrength,
+    this.initialUseAiAutoLight = true,
   });
 
   @override
@@ -29,6 +31,7 @@ class _ResultScreenState extends State<ResultScreen> {
   late EnhanceOutput _output;
   late EnhancePreset _preset;
   late double _strength;
+  late bool _useAiAutoLight;
 
   bool _isReprocessing = false;
   bool _isSaving = false;
@@ -39,6 +42,7 @@ class _ResultScreenState extends State<ResultScreen> {
     _output = widget.initialOutput;
     _preset = widget.initialPreset;
     _strength = widget.initialStrength;
+    _useAiAutoLight = widget.initialUseAiAutoLight;
   }
 
   Future<void> _reprocess() async {
@@ -48,6 +52,7 @@ class _ResultScreenState extends State<ResultScreen> {
         imageBytes: widget.rawInputBytes,
         preset: _preset,
         strength: _strength,
+        useAiAutoLight: _useAiAutoLight,
       );
       if (!mounted) return;
       setState(() => _output = next);
@@ -102,6 +107,7 @@ class _ResultScreenState extends State<ResultScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
+          tooltip: 'Retake / Back',
           icon: const Icon(Icons.arrow_back_ios_new, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -160,43 +166,59 @@ class _ResultScreenState extends State<ResultScreen> {
                       beforeBytes: _output.originalBytes,
                       afterBytes: _output.enhancedBytes,
                     ),
-                    if (_output.aiAutoLightApplied)
-                      Positioned(
-                        bottom: 14,
-                        left: 14,
+                    // Interactive AI Auto-Light toggle pill
+                    Positioned(
+                      bottom: 14,
+                      left: 14,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _useAiAutoLight = !_useAiAutoLight);
+                          _reprocess();
+                        },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
-                            vertical: 5,
+                            vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.72),
+                            color: Colors.black.withValues(alpha: 0.72),
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                              color: const Color(0xFFF5B971).withOpacity(0.55),
+                              color: _output.aiAutoLightApplied
+                                  ? const Color(0xFFF5B971).withValues(alpha: 0.75)
+                                  : Colors.white24,
                             ),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 Icons.auto_fix_high,
                                 size: 13,
-                                color: Color(0xFFF5B971),
+                                color: _output.aiAutoLightApplied
+                                    ? const Color(0xFFF5B971)
+                                    : Colors.white54,
                               ),
-                              SizedBox(width: 5),
+                              const SizedBox(width: 5),
                               Text(
-                                'AI Auto-Light',
+                                _output.aiAutoLightApplied
+                                    ? 'AI Auto-Light ON'
+                                    : (_useAiAutoLight
+                                        ? 'Daylight (AI Skipped)'
+                                        : 'AI Auto-Light OFF'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
-                                  color: Color(0xFFF5B971),
+                                  color: _output.aiAutoLightApplied
+                                      ? const Color(0xFFF5B971)
+                                      : Colors.white70,
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
+                    ),
                     if (_isReprocessing)
                       Positioned(
                         top: 12,
@@ -207,7 +229,7 @@ class _ResultScreenState extends State<ResultScreen> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.7),
+                            color: Colors.black.withValues(alpha: 0.72),
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: const Row(
@@ -235,7 +257,7 @@ class _ResultScreenState extends State<ResultScreen> {
               ),
             ),
 
-            // Bottom Preset Switcher + Strength Slider
+            // Bottom Studio Controls
             Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               decoration: const BoxDecoration(
@@ -246,7 +268,6 @@ class _ResultScreenState extends State<ResultScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Strength Slider
                   Row(
                     children: [
                       const Text(
@@ -283,12 +304,11 @@ class _ResultScreenState extends State<ResultScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-
-                  // 3 Studio Presets
                   Row(
                     children: [
                       _PresetChip(
                         label: 'Natural',
+                        subtitle: 'Balanced',
                         selected: _preset == EnhancePreset.natural,
                         onTap: () {
                           if (_preset == EnhancePreset.natural) return;
@@ -299,6 +319,7 @@ class _ResultScreenState extends State<ResultScreen> {
                       const SizedBox(width: 10),
                       _PresetChip(
                         label: 'Warm Portrait',
+                        subtitle: 'Soft Skin',
                         selected: _preset == EnhancePreset.warmPortrait,
                         onTap: () {
                           if (_preset == EnhancePreset.warmPortrait) return;
@@ -309,6 +330,7 @@ class _ResultScreenState extends State<ResultScreen> {
                       const SizedBox(width: 10),
                       _PresetChip(
                         label: 'Punchy',
+                        subtitle: 'Crisp HDR',
                         selected: _preset == EnhancePreset.punchy,
                         onTap: () {
                           if (_preset == EnhancePreset.punchy) return;
@@ -330,11 +352,13 @@ class _ResultScreenState extends State<ResultScreen> {
 
 class _PresetChip extends StatelessWidget {
   final String label;
+  final String subtitle;
   final bool selected;
   final VoidCallback onTap;
 
   const _PresetChip({
     required this.label,
+    required this.subtitle,
     required this.selected,
     required this.onTap,
   });
@@ -346,24 +370,40 @@ class _PresetChip extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
             color: selected
                 ? const Color(0xFFF5B971)
-                : Colors.white.withOpacity(0.06),
+                : Colors.white.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: selected ? const Color(0xFFF5B971) : Colors.white12,
             ),
           ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: selected ? Colors.black : Colors.white70,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.black : Colors.white,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: selected ? Colors.black54 : Colors.white54,
+                ),
+              ),
+            ],
           ),
         ),
       ),

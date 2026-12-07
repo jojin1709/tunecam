@@ -1,4 +1,5 @@
 use crate::ai;
+use crate::frb_generated::StreamSink;
 use crate::processor::{self, EnhancePreset};
 
 /// Output returned to Flutter after offline photo enhancement.
@@ -22,27 +23,50 @@ pub struct EnhanceOutput {
     pub processing_ms: u64,
 }
 
+/// Real-time progress update streamed to Flutter during offline enhancement.
+pub struct EnhanceProgress {
+    /// Completion percentage (0 to 100).
+    pub percent: u8,
+    /// Human-readable pipeline stage description.
+    pub stage: String,
+    /// Final result when `percent == 100`.
+    pub output: Option<EnhanceOutput>,
+}
+
 /// Initialize the offline Zero-DCE++ neural model once from Flutter asset bytes.
 pub fn init_ai_model(model_bytes: Vec<u8>) -> Result<(), String> {
     ai::init_ai_model(&model_bytes)
 }
 
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected
-/// preset and strength (0.0 to 1.0).
+/// preset, strength (0.0 to 1.0), and optional AI Auto-Light toggle.
 #[flutter_rust_bridge::frb(sync)]
 pub fn enhance_photo_sync(
     image_bytes: Vec<u8>,
     preset: EnhancePreset,
     strength: f32,
 ) -> Result<EnhanceOutput, String> {
-    processor::enhance_photo(&image_bytes, preset, strength)
+    processor::enhance_photo(&image_bytes, preset, strength, true)
 }
 
-/// Async version of `enhance_photo_sync` so Flutter UI never drops frames.
+/// Async version of `enhance_photo` with optional AI Auto-Light toggle (uses cached
+/// prepared buffers for instant preset/slider switching).
 pub fn enhance_photo(
     image_bytes: Vec<u8>,
     preset: EnhancePreset,
     strength: f32,
+    use_ai_auto_light: bool,
 ) -> Result<EnhanceOutput, String> {
-    processor::enhance_photo(&image_bytes, preset, strength)
+    processor::enhance_photo(&image_bytes, preset, strength, use_ai_auto_light)
+}
+
+/// Streamed version that emits real-time percentage progress (`0..=100`) to Flutter.
+pub fn enhance_photo_with_progress(
+    sink: StreamSink<EnhanceProgress>,
+    image_bytes: Vec<u8>,
+    preset: EnhancePreset,
+    strength: f32,
+    use_ai_auto_light: bool,
+) -> Result<(), String> {
+    processor::enhance_photo_stream(&sink, &image_bytes, preset, strength, use_ai_auto_light)
 }

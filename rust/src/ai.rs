@@ -31,7 +31,7 @@ pub fn init_ai_model(model_bytes: &[u8]) -> Result<(), String> {
         .model_for_read(&mut cursor)
         .map_err(|e| format!("Failed to parse Zero-DCE ONNX: {e}"))?;
 
-    // Determine input HxW (default to 512x512 if symbolic/dynamic).
+    // Use 256x256 for dynamic models (4x faster on mobile CPU while producing smooth illumination curves).
     let (in_h, in_w) = {
         let fact = model
             .input_fact(0)
@@ -42,9 +42,9 @@ pub fn init_ai_model(model_bytes: &[u8]) -> Result<(), String> {
             .map(|d| d.concretize().and_then(|t| t.to_i64().ok()).map(|v| v as usize))
             .collect();
         if dims.len() == 4 {
-            (dims[2].unwrap_or(512), dims[3].unwrap_or(512))
+            (dims[2].unwrap_or(256), dims[3].unwrap_or(256))
         } else {
-            (512, 512)
+            (256, 256)
         }
     };
 
@@ -74,9 +74,9 @@ pub fn is_ai_model_loaded() -> bool {
     AI_MODEL.get().is_some()
 }
 
-/// Run Zero-DCE++ on a downscaled copy of `orig_rgb` to predict light-enhancement
-/// curves, then apply those curves onto the full-resolution `orig_rgb` blended
-/// safely with the feathered YCbCr skin mask.
+/// Run Zero-DCE++ on a downscaled copy of `orig_rgb` to predict smooth illumination
+/// gain curves, then apply a black-point-anchored luminance gain onto the full-resolution
+/// image so shadows lift cleanly without milky/washed-out blacks.
 pub fn apply_zero_dce_curves(
     orig_rgb: &RgbImage,
     skin_mask: &[f32],
@@ -90,7 +90,6 @@ pub fn apply_zero_dce_curves(
     let in_w = model.in_w as u32;
     let in_h = model.in_h as u32;
 
-    // Downscale a temporary copy to the model's working resolution (e.g. 512x512).
     let small = DynamicImage::ImageRgb8(orig_rgb.clone()).resize_exact(
         in_w,
         in_h,
@@ -99,8 +98,7 @@ pub fn apply_zero_dce_curves(
     let small_rgb = small.to_rgb8();
     let small_raw = small_rgb.as_raw();
 
-    // Build NCHW f32 tensor [1, 3, in_h, in_w] normalized to [0.0, 1.0].
-    let plane_size = (model.in_h) * (model.in_w);
+    let plane_size = model.in_h * model.in_w;
     let mut nchw = vec![0.0_f32; 3 * plane_size];
     for i in 0..plane_size {
         let idx = i * 3;
@@ -118,9 +116,6 @@ pub fn apply_zero_dce_curves(
         .run(tvec!(input_tensor.into()))
         .map_err(|e| format!("Zero-DCE inference failed: {e}"))?;
 
-    // Extract the last output (or first if single output):
-    // - If shape is [1, 24, H, W]: 8-iteration curve parameters A_1..A_8 (3 channels each)
-    // - If shape is [1, 3, H, W]: either enhanced image [0..1] or curve parameter A [-1..1]
     let out_tensor = outputs
         .last()
         .ok_or_else(|| "Zero-DCE model returned no outputs.".to_string())?;
@@ -138,62 +133,64 @@ pub fn apply_zero_dce_curves(
         .as_slice()
         .ok_or_else(|| "Non-contiguous Zero-DCE output tensor.".to_string())?;
 
-    // Compute per-pixel effective curve gain map at model resolution [out_h, out_w, 3],
-    // representing the multiplicative/curve residual delta relative to `small_rgb`.
-    // For [1, 24, H, W], run the 8 Zero-DCE curve steps on `small_rgb` or upsample A directly.
-    // To apply curves cleanly on the full-res 4096px image:
-    //   - If out_c == 24: upsample the 3-channel summed/mean curve parameter `A` (or apply 8-step curve with upsampled A).
-    //     Using the mean curve parameter A_mean in [-1, 1] with 8 iterations on full-res preserves exact Zero-DCE curve math!
-    //   - If out_c == 3: derive curve parameter `A` from `(enhanced - small) / (small * (1 - small) + eps)` OR if values are in [-1, 1] with negative entries, treat directly as curve map `A`.
+    // Compute a smooth scalar luminance gain map at [out_h, out_w] instead of raw additive RGB,
+    // which prevents color shifts and milky/hazy black-level lifting.
     let out_plane = out_h * out_w;
-    let mut curve_a = vec![0.0_f32; out_plane * 3];
+    let mut gain_map = vec![1.0_f32; out_plane];
 
     if out_c >= 24 {
-        // 8-step Zero-DCE++ curve parameters: average across the 8 iterations per channel
         for p in 0..out_plane {
-            let mut ar = 0.0_f32;
-            let mut ag = 0.0_f32;
-            let mut ab = 0.0_f32;
+            let x = ((p % out_w) as u32 * in_w / (out_w as u32)).min(in_w - 1);
+            let y = ((p / out_w) as u32 * in_h / (out_h as u32)).min(in_h - 1);
+            let px = small_rgb.get_pixel(x, y);
+            let y_in = (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) / 255.0;
+
+            let mut lum_out = y_in;
+            let mut mean_a = 0.0_f32;
             for step in 0..8 {
                 let c_base = step * 3;
-                ar += out_slice[(c_base) * out_plane + p];
-                ag += out_slice[(c_base + 1) * out_plane + p];
-                ab += out_slice[(c_base + 2) * out_plane + p];
+                mean_a += (out_slice[c_base * out_plane + p]
+                    + out_slice[(c_base + 1) * out_plane + p]
+                    + out_slice[(c_base + 2) * out_plane + p])
+                    / 3.0;
             }
-            curve_a[p * 3] = (ar / 8.0).clamp(-1.0, 1.0);
-            curve_a[p * 3 + 1] = (ag / 8.0).clamp(-1.0, 1.0);
-            curve_a[p * 3 + 2] = (ab / 8.0).clamp(-1.0, 1.0);
+            let step_a = (mean_a / 8.0).clamp(-1.0, 1.0);
+            for _ in 0..4 {
+                lum_out = (lum_out + 0.25 * step_a * lum_out * (1.0 - lum_out)).clamp(0.0, 1.0);
+            }
+            gain_map[p] = (lum_out / y_in.max(0.03)).clamp(0.92, 2.20);
         }
     } else if out_c == 3 {
-        // Check if output is already a curve map (has negative values) or an enhanced RGB image [0..1].
         let has_negative = out_slice.iter().any(|&v| v < -0.02);
-        if has_negative {
-            for p in 0..out_plane {
-                curve_a[p * 3] = out_slice[p].clamp(-1.0, 1.0);
-                curve_a[p * 3 + 1] = out_slice[out_plane + p].clamp(-1.0, 1.0);
-                curve_a[p * 3 + 2] = out_slice[2 * out_plane + p].clamp(-1.0, 1.0);
-            }
-        } else {
-            // Output is enhanced RGB [0..1] at [out_h, out_w]; solve single-step equivalent curve A
-            // so `x_enh = x + A * x * (1 - x)` -> `A = (x_enh - x) / max(x * (1 - x), 0.04)`.
-            for p in 0..out_plane {
-                let x = (p % out_w) as u32 * in_w / (out_w as u32);
-                let y = (p / out_w) as u32 * in_h / (out_h as u32);
-                let px = small_rgb.get_pixel(x.min(in_w - 1), y.min(in_h - 1));
-                for c in 0..3 {
-                    let xc = (px[c] as f32) / 255.0;
-                    let yc = out_slice[c * out_plane + p].clamp(0.0, 1.0);
-                    let denom = (xc * (1.0 - xc)).max(0.04);
-                    curve_a[p * 3 + c] = ((yc - xc) / denom).clamp(-1.0, 1.0);
+        for p in 0..out_plane {
+            let x = ((p % out_w) as u32 * in_w / (out_w as u32)).min(in_w - 1);
+            let y = ((p / out_w) as u32 * in_h / (out_h as u32)).min(in_h - 1);
+            let px = small_rgb.get_pixel(x, y);
+            let y_in = (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) / 255.0;
+
+            let lum_out = if has_negative {
+                let a = ((out_slice[p] + out_slice[out_plane + p] + out_slice[2 * out_plane + p])
+                    / 3.0)
+                    .clamp(-1.0, 1.0);
+                let mut l = y_in;
+                for _ in 0..4 {
+                    l = (l + 0.25 * a * l * (1.0 - l)).clamp(0.0, 1.0);
                 }
-            }
+                l
+            } else {
+                (0.299 * out_slice[p]
+                    + 0.587 * out_slice[out_plane + p]
+                    + 0.114 * out_slice[2 * out_plane + p])
+                    .clamp(0.0, 1.0)
+            };
+            gain_map[p] = (lum_out / y_in.max(0.03)).clamp(0.92, 2.20);
         }
     } else {
         return Err(format!("Unsupported Zero-DCE output channels: {out_c}"));
     }
 
-    // Apply bilinearly upsampled Zero-DCE curve math onto the full-resolution image in parallel,
-    // modulated by `boost_scale` and our feathered YCbCr skin mask so faces stay natural.
+    // Apply bilinearly upsampled gain onto the full-resolution image with black-floor anchoring
+    // and highlight shoulder protection so darks stay crisp and highlights never clip.
     let fw = full_w as usize;
     let fh = full_h as usize;
     let orig_raw = orig_rgb.as_raw();
@@ -214,37 +211,38 @@ pub fn apply_zero_dce_curves(
                 let x1 = (x0 + 1).min(out_w - 1);
                 let wx = (fx - x0 as f32).clamp(0.0, 1.0);
 
-                let idx00 = (y0 * out_w + x0) * 3;
-                let idx10 = (y0 * out_w + x1) * 3;
-                let idx01 = (y1 * out_w + x0) * 3;
-                let idx11 = (y1 * out_w + x1) * 3;
+                let g00 = gain_map[y0 * out_w + x0];
+                let g10 = gain_map[y0 * out_w + x1];
+                let g01 = gain_map[y1 * out_w + x0];
+                let g11 = gain_map[y1 * out_w + x1];
+                let top = g00 + wx * (g10 - g00);
+                let bot = g01 + wx * (g11 - g01);
+                let raw_gain = top + wy * (bot - top);
 
                 let full_idx = py * fw + px;
                 let skin = skin_mask[full_idx];
-                // Protect skin from over-brightening or washed-out highlights.
-                let pixel_scale = boost_scale * (1.0 - 0.40 * skin);
-
                 let in_off = full_idx * 3;
                 let out_off = px * 3;
 
-                for c in 0..3 {
-                    let a00 = curve_a[idx00 + c];
-                    let a10 = curve_a[idx10 + c];
-                    let a01 = curve_a[idx01 + c];
-                    let a11 = curve_a[idx11 + c];
-                    let top = a00 + wx * (a10 - a00);
-                    let bot = a01 + wx * (a11 - a01);
-                    let a = (top + wy * (bot - top)) * pixel_scale;
+                let r = (orig_raw[in_off] as f32) / 255.0;
+                let g = (orig_raw[in_off + 1] as f32) / 255.0;
+                let b = (orig_raw[in_off + 2] as f32) / 255.0;
+                let luma = 0.299 * r + 0.587 * g + 0.114 * b;
 
-                    let x_orig = (orig_raw[in_off + c] as f32) / 255.0;
-                    // Apply 4 gentle Zero-DCE curve iterations (or 1 scaled) on full-res pixel.
-                    let mut x = x_orig;
-                    let step_a = a * 0.25;
-                    for _ in 0..4 {
-                        x = (x + step_a * x * (1.0 - x)).clamp(0.0, 1.0);
-                    }
-                    row[out_off + c] = (x * 255.0).round().clamp(0.0, 255.0) as u8;
-                }
+                // Anchor near-black pixels (luma < 0.05) and bright highlights (luma > 0.72)
+                // so blacks never turn milky gray and bright screens/skies never blow out.
+                let black_anchor = ((luma - 0.015) / 0.055).clamp(0.0, 1.0);
+                let highlight_guard = (1.0 - ((luma - 0.65) / 0.30).clamp(0.0, 1.0))
+                    .max(0.15);
+                let skin_guard = 1.0 - 0.40 * skin;
+                let effective_scale =
+                    (boost_scale * black_anchor * highlight_guard * skin_guard).clamp(0.0, 1.0);
+
+                let gain = 1.0 + effective_scale * (raw_gain - 1.0);
+
+                row[out_off] = (r * gain * 255.0).round().clamp(0.0, 255.0) as u8;
+                row[out_off + 1] = (g * gain * 255.0).round().clamp(0.0, 255.0) as u8;
+                row[out_off + 2] = (b * gain * 255.0).round().clamp(0.0, 255.0) as u8;
             }
         });
 

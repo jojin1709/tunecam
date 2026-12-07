@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.7.0';
 
   @override
-  int get rustContentHash => -1522362304;
+  int get rustContentHash => 105977664;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,12 +81,19 @@ abstract class RustLibApi extends BaseApi {
   Future<EnhanceOutput> crateApiEnhancePhoto(
       {required List<int> imageBytes,
       required EnhancePreset preset,
-      required double strength});
+      required double strength,
+      required bool useAiAutoLight});
 
   EnhanceOutput crateApiEnhancePhotoSync(
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength});
+
+  Stream<EnhanceProgress> crateApiEnhancePhotoWithProgress(
+      {required List<int> imageBytes,
+      required EnhancePreset preset,
+      required double strength,
+      required bool useAiAutoLight});
 
   Future<void> crateApiInitAiModel({required List<int> modelBytes});
 }
@@ -103,13 +110,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<EnhanceOutput> crateApiEnhancePhoto(
       {required List<int> imageBytes,
       required EnhancePreset preset,
-      required double strength}) {
+      required double strength,
+      required bool useAiAutoLight}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_list_prim_u_8_loose(imageBytes, serializer);
         sse_encode_enhance_preset(preset, serializer);
         sse_encode_f_32(strength, serializer);
+        sse_encode_bool(useAiAutoLight, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 1, port: port_);
       },
@@ -118,14 +127,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         decodeErrorData: sse_decode_String,
       ),
       constMeta: kCrateApiEnhancePhotoConstMeta,
-      argValues: [imageBytes, preset, strength],
+      argValues: [imageBytes, preset, strength, useAiAutoLight],
       apiImpl: this,
     ));
   }
 
   TaskConstMeta get kCrateApiEnhancePhotoConstMeta => const TaskConstMeta(
         debugName: "enhance_photo",
-        argNames: ["imageBytes", "preset", "strength"],
+        argNames: ["imageBytes", "preset", "strength", "useAiAutoLight"],
       );
 
   @override
@@ -157,13 +166,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Stream<EnhanceProgress> crateApiEnhancePhotoWithProgress(
+      {required List<int> imageBytes,
+      required EnhancePreset preset,
+      required double strength,
+      required bool useAiAutoLight}) {
+    final sink = RustStreamSink<EnhanceProgress>();
+    unawaited(handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_StreamSink_enhance_progress_Sse(sink, serializer);
+        sse_encode_list_prim_u_8_loose(imageBytes, serializer);
+        sse_encode_enhance_preset(preset, serializer);
+        sse_encode_f_32(strength, serializer);
+        sse_encode_bool(useAiAutoLight, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 3, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_String,
+      ),
+      constMeta: kCrateApiEnhancePhotoWithProgressConstMeta,
+      argValues: [sink, imageBytes, preset, strength, useAiAutoLight],
+      apiImpl: this,
+    )));
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiEnhancePhotoWithProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "enhance_photo_with_progress",
+        argNames: [
+          "sink",
+          "imageBytes",
+          "preset",
+          "strength",
+          "useAiAutoLight"
+        ],
+      );
+
+  @override
   Future<void> crateApiInitAiModel({required List<int> modelBytes}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_list_prim_u_8_loose(modelBytes, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 3, port: port_);
+            funcId: 4, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -181,6 +231,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  RustStreamSink<EnhanceProgress> dco_decode_StreamSink_enhance_progress_Sse(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
@@ -190,6 +253,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  EnhanceOutput dco_decode_box_autoadd_enhance_output(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_enhance_output(raw);
   }
 
   @protected
@@ -217,6 +286,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EnhanceProgress dco_decode_enhance_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return EnhanceProgress(
+      percent: dco_decode_u_8(arr[0]),
+      stage: dco_decode_String(arr[1]),
+      output: dco_decode_opt_box_autoadd_enhance_output(arr[2]),
+    );
+  }
+
+  @protected
   double dco_decode_f_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
@@ -238,6 +320,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  EnhanceOutput? dco_decode_opt_box_autoadd_enhance_output(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_enhance_output(raw);
   }
 
   @protected
@@ -265,6 +353,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
+  RustStreamSink<EnhanceProgress> sse_decode_StreamSink_enhance_progress_Sse(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
@@ -275,6 +377,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  EnhanceOutput sse_decode_box_autoadd_enhance_output(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_enhance_output(deserializer));
   }
 
   @protected
@@ -307,6 +416,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EnhanceProgress sse_decode_enhance_progress(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_percent = sse_decode_u_8(deserializer);
+    var var_stage = sse_decode_String(deserializer);
+    var var_output = sse_decode_opt_box_autoadd_enhance_output(deserializer);
+    return EnhanceProgress(
+        percent: var_percent, stage: var_stage, output: var_output);
+  }
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat32();
@@ -333,6 +452,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EnhanceOutput? sse_decode_opt_box_autoadd_enhance_output(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_enhance_output(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint32();
@@ -356,6 +487,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_AnyhowException(
+      AnyhowException self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_StreamSink_enhance_progress_Sse(
+      RustStreamSink<EnhanceProgress> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+        self.setupAndSerialize(
+            codec: SseCodec(
+          decodeSuccessData: sse_decode_enhance_progress,
+          decodeErrorData: sse_decode_AnyhowException,
+        )),
+        serializer);
+  }
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
@@ -365,6 +516,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_enhance_output(
+      EnhanceOutput self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_enhance_output(self, serializer);
   }
 
   @protected
@@ -384,6 +542,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_enhance_preset(EnhancePreset self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_enhance_progress(
+      EnhanceProgress self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_8(self.percent, serializer);
+    sse_encode_String(self.stage, serializer);
+    sse_encode_opt_box_autoadd_enhance_output(self.output, serializer);
   }
 
   @protected
@@ -413,6 +580,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_enhance_output(
+      EnhanceOutput? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_enhance_output(self, serializer);
+    }
   }
 
   @protected

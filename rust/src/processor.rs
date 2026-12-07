@@ -1,4 +1,7 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::io::Cursor;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use image::codecs::jpeg::JpegEncoder;
@@ -7,7 +10,8 @@ use image::{DynamicImage, GenericImageView, ImageBuffer, Luma, RgbImage};
 use imageproc::filter::gaussian_blur_f32;
 use rayon::prelude::*;
 
-use crate::api::EnhanceOutput;
+use crate::api::{EnhanceOutput, EnhanceProgress};
+use crate::frb_generated::StreamSink;
 
 /// Maximum working resolution on the longest edge to prevent OOM on 50MP+ mobile photos.
 pub const MAX_WORKING_EDGE: u32 = 4096;
@@ -27,68 +31,57 @@ pub enum EnhancePreset {
 #[derive(Debug, Clone, Copy)]
 pub struct PresetConfig {
     pub name: &'static str,
-    /// Base shadow lift strength (scaled adaptively by histogram analysis).
     pub shadow_lift: f32,
-    /// Highlight compression strength to protect bright skies/skin highlights.
     pub highlight_rolloff: f32,
-    /// CLAHE clip limit multiplier on the luminance channel.
     pub clahe_clip_limit: f32,
-    /// Blend factor for luminance-only CLAHE (0.0 = off, 1.0 = full).
     pub clahe_blend: f32,
-    /// Vibrance boost (protects already-saturated colors).
     pub vibrance: f32,
-    /// Global saturation multiplier delta (0.0 = neutral).
     pub saturation: f32,
-    /// Subtle warm color balance shift (+warm, -cool).
     pub warmth: f32,
-    /// Edge-thresholded unsharp mask amount.
     pub sharpen_amount: f32,
-    /// Minimum luminance detail threshold before sharpening engages (prevents shadow noise).
     pub sharpen_threshold: f32,
-    /// How strongly the feathered YCbCr skin mask attenuates contrast/saturation/sharpening on faces.
     pub skin_protection: f32,
 }
 
 impl EnhancePreset {
-    /// Return the tunable configuration for this preset.
     pub const fn config(self) -> PresetConfig {
         match self {
             EnhancePreset::Natural => PresetConfig {
                 name: "Natural",
-                shadow_lift: 0.30,
-                highlight_rolloff: 0.25,
-                clahe_clip_limit: 2.0,
-                clahe_blend: 0.32,
-                vibrance: 0.16,
+                shadow_lift: 0.24,
+                highlight_rolloff: 0.28,
+                clahe_clip_limit: 1.9,
+                clahe_blend: 0.28,
+                vibrance: 0.18,
                 saturation: 0.04,
                 warmth: 0.02,
-                sharpen_amount: 0.42,
+                sharpen_amount: 0.44,
                 sharpen_threshold: 4.5,
-                skin_protection: 0.80,
+                skin_protection: 0.82,
             },
             EnhancePreset::WarmPortrait => PresetConfig {
                 name: "Warm Portrait",
-                shadow_lift: 0.36,
-                highlight_rolloff: 0.30,
-                clahe_clip_limit: 1.8,
-                clahe_blend: 0.26,
-                vibrance: 0.14,
+                shadow_lift: 0.30,
+                highlight_rolloff: 0.32,
+                clahe_clip_limit: 1.7,
+                clahe_blend: 0.22,
+                vibrance: 0.16,
                 saturation: 0.03,
                 warmth: 0.09,
-                sharpen_amount: 0.34,
+                sharpen_amount: 0.36,
                 sharpen_threshold: 5.0,
                 skin_protection: 0.90,
             },
             EnhancePreset::Punchy => PresetConfig {
                 name: "Punchy",
-                shadow_lift: 0.40,
-                highlight_rolloff: 0.35,
-                clahe_clip_limit: 2.6,
-                clahe_blend: 0.45,
-                vibrance: 0.28,
-                saturation: 0.10,
+                shadow_lift: 0.32,
+                highlight_rolloff: 0.36,
+                clahe_clip_limit: 2.5,
+                clahe_blend: 0.42,
+                vibrance: 0.30,
+                saturation: 0.11,
                 warmth: 0.03,
-                sharpen_amount: 0.58,
+                sharpen_amount: 0.60,
                 sharpen_threshold: 4.0,
                 skin_protection: 0.72,
             },
@@ -109,58 +102,119 @@ pub struct ExposureStats {
     pub adaptive_clahe_scale: f32,
 }
 
-/// Full offline enhancement pipeline with all 7 safeguards.
+/// Cached prepared buffers for the active photo so switching presets or dragging the
+/// Strength slider runs in ~50-150ms instead of re-decoding or re-running Zero-DCE++.
+struct PreparedPhoto {
+    key: u64,
+    orig_rgb: RgbImage,
+    original_bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    base_y: Vec<f32>,
+    base_cb: Vec<f32>,
+    base_cr: Vec<f32>,
+    raw_stats: ExposureStats,
+    skin_mask: Vec<f32>,
+    ai_auto_light_applied: bool,
+}
+
+static PREPARED_CACHE: Mutex<Option<Arc<PreparedPhoto>>> = Mutex::new(None);
+
+fn compute_cache_key(bytes: &[u8], use_ai: bool) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.len().hash(&mut hasher);
+    // Hash head + middle + tail for fast O(1) fingerprinting on 50MP files.
+    let head = bytes.len().min(4096);
+    bytes[..head].hash(&mut hasher);
+    if bytes.len() > 8192 {
+        let mid = bytes.len() / 2;
+        bytes[mid..mid + 2048].hash(&mut hasher);
+        bytes[bytes.len() - 4096..].hash(&mut hasher);
+    }
+    use_ai.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn emit_progress(sink: Option<&StreamSink<EnhanceProgress>>, percent: u8, stage: &str) {
+    if let Some(s) = sink {
+        let _ = s.add(EnhanceProgress {
+            percent,
+            stage: stage.to_string(),
+            output: None,
+        });
+    }
+}
+
+/// Streamed enhancement entry point reporting live `%` progress.
+pub fn enhance_photo_stream(
+    sink: &StreamSink<EnhanceProgress>,
+    image_bytes: &[u8],
+    preset: EnhancePreset,
+    strength: f32,
+    use_ai_auto_light: bool,
+) -> Result<(), String> {
+    let output = enhance_photo_inner(
+        Some(sink),
+        image_bytes,
+        preset,
+        strength,
+        use_ai_auto_light,
+    )?;
+    let _ = sink.add(EnhanceProgress {
+        percent: 100,
+        stage: "Done".to_string(),
+        output: Some(output),
+    });
+    Ok(())
+}
+
+/// Full offline enhancement pipeline with all 7 safeguards + cached fast preset switching.
 pub fn enhance_photo(
     image_bytes: &[u8],
     preset: EnhancePreset,
     strength: f32,
+    use_ai_auto_light: bool,
 ) -> Result<EnhanceOutput, String> {
-    if image_bytes.is_empty() {
-        return Err("Input image bytes are empty.".to_string());
-    }
-    let start = Instant::now();
-    let strength = strength.clamp(0.0, 1.0);
-    let cfg = preset.config();
+    enhance_photo_inner(None, image_bytes, preset, strength, use_ai_auto_light)
+}
 
-    // Safeguard 1: Read EXIF orientation before decoding and apply exact orientation.
+fn prepare_or_get_cached(
+    sink: Option<&StreamSink<EnhanceProgress>>,
+    image_bytes: &[u8],
+    use_ai_auto_light: bool,
+) -> Result<Arc<PreparedPhoto>, String> {
+    let key = compute_cache_key(image_bytes, use_ai_auto_light);
+    if let Ok(guard) = PREPARED_CACHE.lock() {
+        if let Some(ref cached) = *guard {
+            if cached.key == key {
+                emit_progress(sink, 55, "Applying studio look...");
+                return Ok(Arc::clone(cached));
+            }
+        }
+    }
+
+    emit_progress(sink, 12, "Fixing EXIF & decoding...");
     let orientation = read_exif_orientation(image_bytes);
     let decoded = image::load_from_memory(image_bytes)
         .map_err(|e| format!("Failed to decode image: {e}"))?;
     let oriented = apply_exif_orientation(decoded, orientation);
 
-    // Safeguard 2: Memory protection — cap longest edge at MAX_WORKING_EDGE (4096px).
+    emit_progress(sink, 24, "Optimizing resolution...");
     let capped = cap_resolution(oriented, MAX_WORKING_EDGE);
     let orig_rgb = capped.to_rgb8();
     let (width, height) = orig_rgb.dimensions();
-
-    // Encode oriented+capped original for pixel-aligned Before/After comparison.
     let original_bytes = encode_jpeg(&orig_rgb, OUTPUT_JPEG_QUALITY)?;
-
-    if strength <= 0.001 {
-        return Ok(EnhanceOutput {
-            enhanced_bytes: original_bytes.clone(),
-            original_bytes,
-            width,
-            height,
-            mean_luminance: 0.0,
-            shadow_lift_applied: 0.0,
-            ai_auto_light_applied: false,
-            processing_ms: start.elapsed().as_millis() as u64,
-        });
-    }
 
     let num_pixels = (width as usize) * (height as usize);
     let raw = orig_rgb.as_raw();
+    let mut base_y = vec![0.0_f32; num_pixels];
+    let mut base_cb = vec![0.0_f32; num_pixels];
+    let mut base_cr = vec![0.0_f32; num_pixels];
 
-    // Convert RGB -> Y, Cb, Cr float buffers in parallel.
-    let mut y_buf = vec![0.0_f32; num_pixels];
-    let mut cb_buf = vec![0.0_f32; num_pixels];
-    let mut cr_buf = vec![0.0_f32; num_pixels];
-
-    y_buf
+    base_y
         .par_iter_mut()
-        .zip(cb_buf.par_iter_mut())
-        .zip(cr_buf.par_iter_mut())
+        .zip(base_cb.par_iter_mut())
+        .zip(base_cr.par_iter_mut())
         .enumerate()
         .for_each(|(i, ((y_out, cb_out), cr_out))| {
             let idx = i * 3;
@@ -172,25 +226,22 @@ pub fn enhance_photo(
             *cr_out = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
         });
 
-    // Safeguard 3: Adaptive histogram exposure check.
-    let mut stats = analyze_luminance_histogram(&y_buf, &cfg);
+    emit_progress(sink, 38, "Analyzing exposure & skin tones...");
+    let neutral_cfg = EnhancePreset::Natural.config();
+    let raw_stats = analyze_luminance_histogram(&base_y, &neutral_cfg);
+    let skin_mask = compute_feathered_skin_mask(&base_y, &base_cb, &base_cr, width, height);
 
-    // Safeguard 5 (computed early so AI Auto-Light, CLAHE, color, and sharpening all respect faces):
-    // Feathered YCbCr skin-tone probability mask.
-    let skin_mask = compute_feathered_skin_mask(&y_buf, &cb_buf, &cr_buf, width, height);
-
-    // Phase 2 Hybrid Neural Auto-Light (Zero-DCE++ via pure-Rust tract-onnx):
-    // Only triggers on dark / underexposed / backlit photos so well-lit shots never blow out.
     let mut ai_auto_light_applied = false;
-    let is_dark_scene = stats.mean_luma < 0.44 || stats.p50 < 0.40;
-    if is_dark_scene && crate::ai::is_ai_model_loaded() {
-        let boost_scale = ((0.48 - stats.mean_luma) / 0.25).clamp(0.45, 1.0);
+    let is_dark_scene = raw_stats.mean_luma < 0.44 || raw_stats.p50 < 0.40;
+    if use_ai_auto_light && is_dark_scene && crate::ai::is_ai_model_loaded() {
+        emit_progress(sink, 52, "Running AI Auto-Light...");
+        let boost_scale = ((0.46 - raw_stats.mean_luma) / 0.26).clamp(0.35, 0.85);
         if let Ok(ai_rgb) = crate::ai::apply_zero_dce_curves(&orig_rgb, &skin_mask, boost_scale) {
             let ai_raw = ai_rgb.as_raw();
-            y_buf
+            base_y
                 .par_iter_mut()
-                .zip(cb_buf.par_iter_mut())
-                .zip(cr_buf.par_iter_mut())
+                .zip(base_cb.par_iter_mut())
+                .zip(base_cr.par_iter_mut())
                 .enumerate()
                 .for_each(|(i, ((y_out, cb_out), cr_out))| {
                     let idx = i * 3;
@@ -201,17 +252,72 @@ pub fn enhance_photo(
                     *cb_out = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
                     *cr_out = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
                 });
-            // Dial back classical shadow lift slightly since Zero-DCE++ already lifted darks.
-            stats.adaptive_shadow_lift *= 0.55;
             ai_auto_light_applied = true;
         }
     }
 
-    // Apply adaptive shadow lift & highlight rolloff on luminance.
+    let prepared = Arc::new(PreparedPhoto {
+        key,
+        orig_rgb,
+        original_bytes,
+        width,
+        height,
+        base_y,
+        base_cb,
+        base_cr,
+        raw_stats,
+        skin_mask,
+        ai_auto_light_applied,
+    });
+
+    if let Ok(mut guard) = PREPARED_CACHE.lock() {
+        *guard = Some(Arc::clone(&prepared));
+    }
+
+    Ok(prepared)
+}
+
+fn enhance_photo_inner(
+    sink: Option<&StreamSink<EnhanceProgress>>,
+    image_bytes: &[u8],
+    preset: EnhancePreset,
+    strength: f32,
+    use_ai_auto_light: bool,
+) -> Result<EnhanceOutput, String> {
+    if image_bytes.is_empty() {
+        return Err("Input image bytes are empty.".to_string());
+    }
+    let start = Instant::now();
+    let strength = strength.clamp(0.0, 1.0);
+    let cfg = preset.config();
+
+    let prep = prepare_or_get_cached(sink, image_bytes, use_ai_auto_light)?;
+
+    if strength <= 0.001 {
+        return Ok(EnhanceOutput {
+            enhanced_bytes: prep.original_bytes.clone(),
+            original_bytes: prep.original_bytes.clone(),
+            width: prep.width,
+            height: prep.height,
+            mean_luminance: prep.raw_stats.mean_luma,
+            shadow_lift_applied: 0.0,
+            ai_auto_light_applied: false,
+            processing_ms: start.elapsed().as_millis() as u64,
+        });
+    }
+
+    let mut stats = analyze_luminance_histogram(&prep.base_y, &cfg);
+    if prep.ai_auto_light_applied {
+        // AI Auto-Light already lifted shadows; keep classical lift gentle so blacks stay deep.
+        stats.adaptive_shadow_lift *= 0.35;
+    }
+
+    emit_progress(sink, 70, "Enhancing lighting & contrast...");
+    let num_pixels = (prep.width as usize) * (prep.height as usize);
     let mut tone_y = vec![0.0_f32; num_pixels];
     tone_y
         .par_iter_mut()
-        .zip(y_buf.par_iter())
+        .zip(prep.base_y.par_iter())
         .for_each(|(out, &y)| {
             *out = apply_adaptive_tone_curve(
                 y,
@@ -220,58 +326,52 @@ pub fn enhance_photo(
             );
         });
 
-    // Safeguard 4: Luminance-only CLAHE (8x8 tile grid) on Y channel.
     let clahe_y = luminance_clahe(
         &tone_y,
-        width,
-        height,
+        prep.width,
+        prep.height,
         cfg.clahe_clip_limit * stats.adaptive_clahe_scale,
     );
 
-    // Blend CLAHE luminance with tone-mapped luminance, attenuated on skin.
     let mut enhanced_y = vec![0.0_f32; num_pixels];
     enhanced_y
         .par_iter_mut()
         .zip(tone_y.par_iter())
         .zip(clahe_y.par_iter())
-        .zip(skin_mask.par_iter())
+        .zip(prep.skin_mask.par_iter())
         .for_each(|(((out, &ty), &cy), &skin)| {
             let skin_attenuation = 1.0 - (0.70 * cfg.skin_protection * skin);
             let blend = (cfg.clahe_blend * skin_attenuation).clamp(0.0, 1.0);
             *out = ty + blend * (cy - ty);
         });
 
-    // Safeguard 6: Edge-thresholded unsharp mask on enhanced luminance.
+    emit_progress(sink, 86, "Sharpening details & tuning color...");
     let sharpened_y = edge_thresholded_unsharp_mask(
         &enhanced_y,
-        &skin_mask,
-        width,
-        height,
+        &prep.skin_mask,
+        prep.width,
+        prep.height,
         cfg.sharpen_amount,
         cfg.sharpen_threshold,
         cfg.skin_protection,
     );
 
-    // Reconstruct RGB with skin-protected vibrance, saturation, and warmth,
-    // then blend with original RGB by `strength`.
+    let orig_raw = prep.orig_rgb.as_raw();
     let mut out_raw = vec![0_u8; num_pixels * 3];
     out_raw
         .par_chunks_exact_mut(3)
         .enumerate()
         .for_each(|(i, px)| {
-            let orig_r = raw[i * 3] as f32;
-            let orig_g = raw[i * 3 + 1] as f32;
-            let orig_b = raw[i * 3 + 2] as f32;
+            let orig_r = orig_raw[i * 3] as f32;
+            let orig_g = orig_raw[i * 3 + 1] as f32;
+            let orig_b = orig_raw[i * 3 + 2] as f32;
 
             let y = sharpened_y[i];
-            let mut cb = cb_buf[i] - 128.0;
-            let mut cr = cr_buf[i] - 128.0;
-            let skin = skin_mask[i];
+            let mut cb = prep.base_cb[i] - 128.0;
+            let mut cr = prep.base_cr[i] - 128.0;
+            let skin = prep.skin_mask[i];
 
-            // Protect skin tones from heavy saturation/vibrance shifts.
             let chroma_protect = 1.0 - (0.75 * cfg.skin_protection * skin);
-
-            // Vibrance: boost muted colors more than already-saturated colors.
             let chroma_mag = (cb * cb + cr * cr).sqrt() / 128.0;
             let vibrance_gain = cfg.vibrance * (1.0 - chroma_mag.min(1.0)) * chroma_protect;
             let sat_gain = cfg.saturation * chroma_protect;
@@ -280,17 +380,14 @@ pub fn enhance_photo(
             cb *= chroma_scale;
             cr *= chroma_scale;
 
-            // Subtle warmth shift (warms highlights/skin gently in WarmPortrait).
             let warmth_shift = cfg.warmth * (8.0 + 4.0 * skin);
             cr += warmth_shift;
             cb -= warmth_shift * 0.75;
 
-            // YCbCr -> RGB (BT.601 full-range inverse)
             let enh_r = (y + 1.402 * cr).clamp(0.0, 255.0);
             let enh_g = (y - 0.344136 * cb - 0.714136 * cr).clamp(0.0, 255.0);
             let enh_b = (y + 1.772 * cb).clamp(0.0, 255.0);
 
-            // Blend by user intensity slider `strength`.
             let final_r = orig_r + strength * (enh_r - orig_r);
             let final_g = orig_g + strength * (enh_g - orig_g);
             let final_b = orig_b + strength * (enh_b - orig_b);
@@ -300,18 +397,19 @@ pub fn enhance_photo(
             px[2] = final_b.round().clamp(0.0, 255.0) as u8;
         });
 
-    let out_img: RgbImage = ImageBuffer::from_raw(width, height, out_raw)
+    emit_progress(sink, 95, "Encoding high-quality JPEG...");
+    let out_img: RgbImage = ImageBuffer::from_raw(prep.width, prep.height, out_raw)
         .ok_or_else(|| "Failed to build output RGB buffer.".to_string())?;
     let enhanced_bytes = encode_jpeg(&out_img, OUTPUT_JPEG_QUALITY)?;
 
     Ok(EnhanceOutput {
         enhanced_bytes,
-        original_bytes,
-        width,
-        height,
-        mean_luminance: stats.mean_luma,
+        original_bytes: prep.original_bytes.clone(),
+        width: prep.width,
+        height: prep.height,
+        mean_luminance: prep.raw_stats.mean_luma,
         shadow_lift_applied: stats.adaptive_shadow_lift * strength,
-        ai_auto_light_applied,
+        ai_auto_light_applied: prep.ai_auto_light_applied,
         processing_ms: start.elapsed().as_millis() as u64,
     })
 }
@@ -402,15 +500,12 @@ pub fn analyze_luminance_histogram(y_buf: &[f32], cfg: &PresetConfig) -> Exposur
     let p95 = percentile(0.95);
     let dynamic_range = (p95 - p05).max(0.01);
 
-    // Dark/underexposed photos get stronger shadow lift; bright photos get gentle polish.
     let darkness_factor = ((0.55 - mean_luma) / 0.35).clamp(0.15, 1.45);
     let adaptive_shadow_lift = (cfg.shadow_lift * darkness_factor).clamp(0.0, 0.70);
 
-    // Photos with bright highlights get stronger highlight rolloff protection.
     let highlight_pressure = ((p95 - 0.72) / 0.25).clamp(0.25, 1.40);
     let adaptive_highlight_rolloff = (cfg.highlight_rolloff * highlight_pressure).clamp(0.0, 0.65);
 
-    // Flat/hazy photos get slightly stronger CLAHE; high-contrast photos get gentler CLAHE.
     let adaptive_clahe_scale = if dynamic_range < 0.45 {
         1.20
     } else if dynamic_range > 0.75 {
@@ -431,15 +526,15 @@ pub fn analyze_luminance_histogram(y_buf: &[f32], cfg: &PresetConfig) -> Exposur
     }
 }
 
-/// Smooth shadow-lift + highlight-rolloff tone curve on normalized [0..255] luminance.
+/// Smooth black-anchored shadow-lift + highlight-rolloff tone curve on [0..255] luminance.
 #[inline]
 fn apply_adaptive_tone_curve(y: f32, shadow_lift: f32, highlight_rolloff: f32) -> f32 {
     let t = (y / 255.0).clamp(0.0, 1.0);
-    // Shadow lift peaks in deep/mid shadows and fades smoothly toward highlights.
-    let shadow_weight = (1.0 - t) * (1.0 - t);
-    let lifted = t + shadow_lift * 0.42 * shadow_weight * (1.0 - t * 0.5);
+    // Anchor true blacks (t < 0.03) so shadows stay rich instead of turning milky gray.
+    let black_anchor = ((t - 0.015) / 0.055).clamp(0.0, 1.0);
+    let shadow_weight = (1.0 - t) * (1.0 - t) * black_anchor;
+    let lifted = t + shadow_lift * 0.40 * shadow_weight * (1.0 - t * 0.5);
 
-    // Highlight rolloff gently compresses values above ~0.70 without clipping.
     let rolled = if lifted > 0.70 && highlight_rolloff > 0.0 {
         let excess = lifted - 0.70;
         let compressed = excess / (1.0 + highlight_rolloff * 1.4 * excess);
@@ -465,7 +560,6 @@ pub fn luminance_clahe(y_buf: &[f32], width: u32, height: u32, clip_limit: f32) 
     let tile_w = (w as f32) / (GRID_X as f32);
     let tile_h = (h as f32) / (GRID_Y as f32);
 
-    // Build clipped + redistributed CDF lookup tables for all 64 tiles in parallel.
     let cdfs: Vec<[f32; 256]> = (0..(GRID_X * GRID_Y))
         .into_par_iter()
         .map(|tile_idx| {
@@ -528,7 +622,6 @@ pub fn luminance_clahe(y_buf: &[f32], width: u32, height: u32, clip_limit: f32) 
         })
         .collect();
 
-    // Bilinearly interpolate the 4 nearest tile CDFs for every pixel.
     let mut out = vec![0.0_f32; w * h];
     out.par_chunks_exact_mut(w)
         .enumerate()
@@ -561,7 +654,6 @@ pub fn luminance_clahe(y_buf: &[f32], width: u32, height: u32, clip_limit: f32) 
     out
 }
 
-/// Smoothstep helper in [0.0, 1.0].
 #[inline]
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -587,7 +679,6 @@ pub fn compute_feathered_skin_mask(
             let cb = cb_buf[i];
             let cr = cr_buf[i];
 
-            // Soft YCbCr skin locus: Cb in [77..127], Cr in [133..173], Y > 40.
             let y_prob = smoothstep(30.0, 65.0, y);
             let cb_prob = smoothstep(70.0, 86.0, cb) * (1.0 - smoothstep(120.0, 134.0, cb));
             let cr_prob = smoothstep(126.0, 138.0, cr) * (1.0 - smoothstep(166.0, 180.0, cr));
@@ -595,7 +686,6 @@ pub fn compute_feathered_skin_mask(
             *m = (y_prob * cb_prob * cr_prob).clamp(0.0, 1.0);
         });
 
-    // Feather the mask edges with Gaussian blur so there are zero visible borders.
     let min_dim = width.min(height) as f32;
     let sigma = (min_dim * 0.008).clamp(2.0, 18.0);
     let img: ImageBuffer<Luma<f32>, Vec<f32>> =
@@ -605,7 +695,6 @@ pub fn compute_feathered_skin_mask(
 }
 
 /// Safeguard 6: Edge-thresholded unsharp mask on luminance.
-/// Only sharpens crisp details above `threshold`, attenuating dark shadows and skin.
 pub fn edge_thresholded_unsharp_mask(
     y_buf: &[f32],
     skin_mask: &[f32],
@@ -632,11 +721,8 @@ pub fn edge_thresholded_unsharp_mask(
                 *dst = y;
                 return;
             }
-            // Soft-coring ramp above threshold so transitions are artifact-free.
             let excess_ratio = (abs_detail - threshold) / abs_detail;
-            // Attenuate sharpening in deep shadows (Y < 32) to avoid amplifying sensor noise.
             let shadow_guard = smoothstep(12.0, 42.0, y);
-            // Attenuate sharpening on skin so pores aren't exaggerated.
             let skin_guard = 1.0 - (0.80 * skin_protection * skin);
 
             let effective_amount = amount * excess_ratio * shadow_guard * skin_guard;
@@ -662,7 +748,6 @@ mod tests {
     fn make_test_png(w: u32, h: u32, r: u8, g: u8, b: u8) -> Vec<u8> {
         let mut img = RgbImage::new(w, h);
         for (x, y, px) in img.enumerate_pixels_mut() {
-            // Add subtle spatial gradient so CLAHE & unsharp mask have real data.
             let dr = ((x + y) % 25) as u8;
             *px = Rgb([
                 r.saturating_add(dr),
@@ -723,13 +808,11 @@ mod tests {
 
     #[test]
     fn test_skin_mask_detects_skin_and_ignores_blue_sky() {
-        // Skin-like RGB ~(210, 155, 130) -> Y~169, Cb~106, Cr~157
         let skin_y = vec![169.0_f32; 64 * 64];
         let skin_cb = vec![106.0_f32; 64 * 64];
         let skin_cr = vec![157.0_f32; 64 * 64];
         let skin_mask = compute_feathered_skin_mask(&skin_y, &skin_cb, &skin_cr, 64, 64);
 
-        // Sky-like RGB ~(90, 150, 230) -> Y~141, Cb~178, Cr~91
         let sky_y = vec![141.0_f32; 64 * 64];
         let sky_cb = vec![178.0_f32; 64 * 64];
         let sky_cr = vec![91.0_f32; 64 * 64];
@@ -745,7 +828,7 @@ mod tests {
     #[test]
     fn test_end_to_end_enhance_photo() {
         let png_bytes = make_test_png(128, 96, 60, 75, 90);
-        let result = enhance_photo(&png_bytes, EnhancePreset::WarmPortrait, 0.85)
+        let result = enhance_photo(&png_bytes, EnhancePreset::WarmPortrait, 0.85, true)
             .expect("enhancement should succeed");
 
         assert_eq!(result.width, 128);
@@ -759,9 +842,8 @@ mod tests {
         let model_bytes = include_bytes!("../../assets/models/zero_dce.onnx");
         crate::ai::init_ai_model(model_bytes).expect("Zero-DCE ONNX model should load cleanly");
 
-        // Dark underexposed photo (mean luma ~0.12) should trigger AI Auto-Light.
         let dark_png = make_test_png(128, 96, 20, 24, 30);
-        let dark_res = enhance_photo(&dark_png, EnhancePreset::Natural, 0.90)
+        let dark_res = enhance_photo(&dark_png, EnhancePreset::Natural, 0.90, true)
             .expect("dark photo enhancement should succeed");
         assert!(
             dark_res.ai_auto_light_applied,
@@ -769,9 +851,8 @@ mod tests {
         );
         assert!(!dark_res.enhanced_bytes.is_empty());
 
-        // Well-lit daytime photo (mean luma ~0.75) should skip AI Auto-Light.
         let bright_png = make_test_png(128, 96, 180, 185, 190);
-        let bright_res = enhance_photo(&bright_png, EnhancePreset::Natural, 0.90)
+        let bright_res = enhance_photo(&bright_png, EnhancePreset::Natural, 0.90, true)
             .expect("bright photo enhancement should succeed");
         assert!(
             !bright_res.ai_auto_light_applied,

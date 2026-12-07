@@ -12,7 +12,7 @@ Future<void> initAiModel({required List<int> modelBytes}) =>
     RustLib.instance.api.crateApiInitAiModel(modelBytes: modelBytes);
 
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected
-/// preset and strength (0.0 to 1.0).
+/// preset, strength (0.0 to 1.0), and optional AI Auto-Light toggle.
 EnhanceOutput enhancePhotoSync(
         {required List<int> imageBytes,
         required EnhancePreset preset,
@@ -20,13 +20,30 @@ EnhanceOutput enhancePhotoSync(
     RustLib.instance.api.crateApiEnhancePhotoSync(
         imageBytes: imageBytes, preset: preset, strength: strength);
 
-/// Async version of `enhance_photo_sync` so Flutter UI never drops frames.
+/// Async version of `enhance_photo` with optional AI Auto-Light toggle (uses cached
+/// prepared buffers for instant preset/slider switching).
 Future<EnhanceOutput> enhancePhoto(
         {required List<int> imageBytes,
         required EnhancePreset preset,
-        required double strength}) =>
+        required double strength,
+        required bool useAiAutoLight}) =>
     RustLib.instance.api.crateApiEnhancePhoto(
-        imageBytes: imageBytes, preset: preset, strength: strength);
+        imageBytes: imageBytes,
+        preset: preset,
+        strength: strength,
+        useAiAutoLight: useAiAutoLight);
+
+/// Streamed version that emits real-time percentage progress (`0..=100`) to Flutter.
+Stream<EnhanceProgress> enhancePhotoWithProgress(
+        {required List<int> imageBytes,
+        required EnhancePreset preset,
+        required double strength,
+        required bool useAiAutoLight}) =>
+    RustLib.instance.api.crateApiEnhancePhotoWithProgress(
+        imageBytes: imageBytes,
+        preset: preset,
+        strength: strength,
+        useAiAutoLight: useAiAutoLight);
 
 /// Output returned to Flutter after offline photo enhancement.
 class EnhanceOutput {
@@ -90,4 +107,34 @@ class EnhanceOutput {
           shadowLiftApplied == other.shadowLiftApplied &&
           aiAutoLightApplied == other.aiAutoLightApplied &&
           processingMs == other.processingMs;
+}
+
+/// Real-time progress update streamed to Flutter during offline enhancement.
+class EnhanceProgress {
+  /// Completion percentage (0 to 100).
+  final int percent;
+
+  /// Human-readable pipeline stage description.
+  final String stage;
+
+  /// Final result when `percent == 100`.
+  final EnhanceOutput? output;
+
+  const EnhanceProgress({
+    required this.percent,
+    required this.stage,
+    this.output,
+  });
+
+  @override
+  int get hashCode => percent.hashCode ^ stage.hashCode ^ output.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnhanceProgress &&
+          runtimeType == other.runtimeType &&
+          percent == other.percent &&
+          stage == other.stage &&
+          output == other.output;
 }

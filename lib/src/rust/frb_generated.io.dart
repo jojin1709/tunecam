@@ -20,16 +20,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<EnhanceProgress> dco_decode_StreamSink_enhance_progress_Sse(
+      dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  EnhanceOutput dco_decode_box_autoadd_enhance_output(dynamic raw);
+
+  @protected
   EnhanceOutput dco_decode_enhance_output(dynamic raw);
 
   @protected
   EnhancePreset dco_decode_enhance_preset(dynamic raw);
+
+  @protected
+  EnhanceProgress dco_decode_enhance_progress(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -44,6 +57,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  EnhanceOutput? dco_decode_opt_box_autoadd_enhance_output(dynamic raw);
+
+  @protected
   int dco_decode_u_32(dynamic raw);
 
   @protected
@@ -56,16 +72,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<EnhanceProgress> sse_decode_StreamSink_enhance_progress_Sse(
+      SseDeserializer deserializer);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  EnhanceOutput sse_decode_box_autoadd_enhance_output(
+      SseDeserializer deserializer);
+
+  @protected
   EnhanceOutput sse_decode_enhance_output(SseDeserializer deserializer);
 
   @protected
   EnhancePreset sse_decode_enhance_preset(SseDeserializer deserializer);
+
+  @protected
+  EnhanceProgress sse_decode_enhance_progress(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -80,6 +110,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  EnhanceOutput? sse_decode_opt_box_autoadd_enhance_output(
+      SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
@@ -92,16 +126,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  void sse_encode_AnyhowException(
+      AnyhowException self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_enhance_progress_Sse(
+      RustStreamSink<EnhanceProgress> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_enhance_output(
+      EnhanceOutput self, SseSerializer serializer);
+
+  @protected
   void sse_encode_enhance_output(EnhanceOutput self, SseSerializer serializer);
 
   @protected
   void sse_encode_enhance_preset(EnhancePreset self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_enhance_progress(
+      EnhanceProgress self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -115,6 +165,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_enhance_output(
+      EnhanceOutput? self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
