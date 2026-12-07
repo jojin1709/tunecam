@@ -1,0 +1,21 @@
+[package]
+name = "rust_lib_tunecam"
+version = "0.1.0"
+edition = "2021"
+authors = ["JOJIN JOHN"]
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.7.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+imageproc = "0.25"
+kamadak-exif = "0.5"
+rayon = "1.10"
+thiserror = "2.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
