@@ -69,8 +69,9 @@
 ```mermaid
 flowchart LR
     UI["Flutter UI (Camera + Before/After Slider)"] --> FRB["flutter_rust_bridge FFI"]
-    FRB --> API["rust/src/api.rs (enhance_photo)"]
+    FRB --> API["rust/src/api.rs (init_ai_model / enhance_photo)"]
     API --> PROC["rust/src/processor.rs (7-Stage Rayon Pipeline)"]
+    PROC -. "Dark / Backlit" .-> AI["rust/src/ai.rs (Zero-DCE++ via tract-onnx)"]
 ```
 
 | Module | Responsibility |
@@ -80,6 +81,25 @@ flowchart LR
 | [`lib/widgets/before_after_slider.dart`](lib/widgets/before_after_slider.dart) | Interactive pixel-aligned Before/After split comparison slider. |
 | [`rust/src/ai.rs`](rust/src/ai.rs) | Pure-Rust `tract-onnx` **Zero-DCE++** neural low-light curve inference. |
 | [`rust/src/processor.rs`](rust/src/processor.rs) | Multi-threaded offline image-processing engine with all 7 safeguards. |
+
+---
+
+## Build from Source
+
+```powershell
+# 1. Run Rust unit tests (including Zero-DCE++ ONNX inference test)
+cd rust; cargo test --offline; cd ..
+
+# 2. Cross-compile Rust libraries for Android ABIs
+cd rust
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ..\android\app\src\main\jniLibs build --release
+cd ..
+
+# 3. Fetch Flutter packages, regenerate FFI bindings, and build APK
+flutter pub get
+flutter_rust_bridge_codegen generate
+flutter build apk --release
+```
 
 ---
 
