@@ -1,3 +1,4 @@
+use crate::ai;
 use crate::processor::{self, EnhancePreset};
 
 /// Output returned to Flutter after offline photo enhancement.
@@ -15,8 +16,15 @@ pub struct EnhanceOutput {
     pub mean_luminance: f32,
     /// Adaptive shadow lift actually applied (0.0 - 1.0).
     pub shadow_lift_applied: f32,
+    /// True when the offline Zero-DCE++ neural low-light model was triggered.
+    pub ai_auto_light_applied: bool,
     /// Total processing duration in milliseconds.
     pub processing_ms: u64,
+}
+
+/// Initialize the offline Zero-DCE++ neural model once from Flutter asset bytes.
+pub fn init_ai_model(model_bytes: Vec<u8>) -> Result<(), String> {
+    ai::init_ai_model(&model_bytes)
 }
 
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected

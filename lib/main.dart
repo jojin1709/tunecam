@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/camera_screen.dart';
+import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 
 Future<void> main() async {
@@ -19,6 +20,12 @@ Future<void> main() async {
   );
 
   await RustLib.init();
+  try {
+    final modelData = await rootBundle.load('assets/models/zero_dce.onnx');
+    await initAiModel(modelBytes: modelData.buffer.asUint8List());
+  } catch (_) {
+    // Graceful fallback to classical pipeline if model asset fails to load.
+  }
   runApp(const TuneCamApp());
 }
 

@@ -160,6 +160,43 @@ class _ResultScreenState extends State<ResultScreen> {
                       beforeBytes: _output.originalBytes,
                       afterBytes: _output.enhancedBytes,
                     ),
+                    if (_output.aiAutoLightApplied)
+                      Positioned(
+                        bottom: 14,
+                        left: 14,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.72),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: const Color(0xFFF5B971).withOpacity(0.55),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.auto_fix_high,
+                                size: 13,
+                                color: Color(0xFFF5B971),
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                'AI Auto-Light',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFF5B971),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     if (_isReprocessing)
                       Positioned(
                         top: 12,

@@ -6,7 +6,7 @@
 
 <p align="center"><em>Studio-grade photo enhancement, 100% offline.</em></p>
 
-<p align="center"><em>A mobile camera &amp; photo-enhancement app with a clean dark-mode UI in Flutter and a multi-threaded, face-safe image-processing engine in pure Rust.</em></p>
+<p align="center"><em>A mobile camera &amp; photo-enhancement app with a clean dark-mode UI in Flutter and a hybrid Pure-Rust Classical + <code>tract-onnx</code> Zero-DCE++ neural engine.</em></p>
 
 <p align="center">
   <a href="https://github.com/jojin1709/tunecam/releases/latest"><img src="https://img.shields.io/github/v/release/jojin1709/tunecam?style=flat-square&color=f5b971" alt="Latest Release"></a>
@@ -35,7 +35,8 @@
 ## Why TuneCam
 
 - **Live Camera & Gallery Import** — Minimal dark-mode viewfinder (`camera`) with flash/camera switching, plus instant gallery import (`image_picker`).
-- **100% Offline Pure-Rust Engine** — Multi-threaded `rayon` pixel pipeline via `flutter_rust_bridge` with zero cloud calls and zero C++ ONNX dependencies.
+- **100% Offline Hybrid Rust + AI Engine** — Multi-threaded `rayon` pixel pipeline + pure-Rust `tract-onnx` (**Zero-DCE++**) neural low-light curve estimation via `flutter_rust_bridge` with zero cloud calls and zero C++ dependencies.
+- **Adaptive AI Auto-Light** — Automatically activates Zero-DCE++ at `512×512` on dark/backlit scenes and applies upsampled curves to the full `4096px` image (blended with the feathered skin mask), while skipping well-lit daytime shots.
 - **7 Built-In Image Safeguards** — EXIF orientation fix (`kamadak-exif`), 4096px memory-protection cap, adaptive histogram exposure check, luminance-only 8×8 CLAHE, feathered YCbCr skin-tone mask, edge-thresholded unsharp mask, and tunable preset configs.
 - **Interactive Before/After & Export** — Smooth split comparison slider, **Natural**, **Warm Portrait**, and **Punchy** studio presets, strength slider (`0%–100%`), and one-tap **Save** (`gal`).
 
@@ -77,6 +78,7 @@ flowchart LR
 | [`lib/screens/camera_screen.dart`](lib/screens/camera_screen.dart) | Dark-mode live viewfinder (`camera`), flash/lens toggle, and gallery import (`image_picker`). |
 | [`lib/screens/result_screen.dart`](lib/screens/result_screen.dart) | Preset switcher (**Natural**, **Warm Portrait**, **Punchy**), strength slider, and gallery export (`gal`). |
 | [`lib/widgets/before_after_slider.dart`](lib/widgets/before_after_slider.dart) | Interactive pixel-aligned Before/After split comparison slider. |
+| [`rust/src/ai.rs`](rust/src/ai.rs) | Pure-Rust `tract-onnx` **Zero-DCE++** neural low-light curve inference. |
 | [`rust/src/processor.rs`](rust/src/processor.rs) | Multi-threaded offline image-processing engine with all 7 safeguards. |
 
 ---

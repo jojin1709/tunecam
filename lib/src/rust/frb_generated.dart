@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.7.0';
 
   @override
-  int get rustContentHash => -232177238;
+  int get rustContentHash => -1522362304;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -87,6 +87,8 @@ abstract class RustLibApi extends BaseApi {
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength});
+
+  Future<void> crateApiInitAiModel({required List<int> modelBytes});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -154,6 +156,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: ["imageBytes", "preset", "strength"],
       );
 
+  @override
+  Future<void> crateApiInitAiModel({required List<int> modelBytes}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_list_prim_u_8_loose(modelBytes, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 3, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_String,
+      ),
+      constMeta: kCrateApiInitAiModelConstMeta,
+      argValues: [modelBytes],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiInitAiModelConstMeta => const TaskConstMeta(
+        debugName: "init_ai_model",
+        argNames: ["modelBytes"],
+      );
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -161,11 +187,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
   EnhanceOutput dco_decode_enhance_output(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return EnhanceOutput(
       enhancedBytes: dco_decode_list_prim_u_8_strict(arr[0]),
       originalBytes: dco_decode_list_prim_u_8_strict(arr[1]),
@@ -173,7 +205,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_u_32(arr[3]),
       meanLuminance: dco_decode_f_32(arr[4]),
       shadowLiftApplied: dco_decode_f_32(arr[5]),
-      processingMs: dco_decode_u_64(arr[6]),
+      aiAutoLightApplied: dco_decode_bool(arr[6]),
+      processingMs: dco_decode_u_64(arr[7]),
     );
   }
 
@@ -226,10 +259,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void dco_decode_unit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return;
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
     return utf8.decoder.convert(inner);
+  }
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
   }
 
   @protected
@@ -241,6 +286,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_meanLuminance = sse_decode_f_32(deserializer);
     var var_shadowLiftApplied = sse_decode_f_32(deserializer);
+    var var_aiAutoLightApplied = sse_decode_bool(deserializer);
     var var_processingMs = sse_decode_u_64(deserializer);
     return EnhanceOutput(
         enhancedBytes: var_enhancedBytes,
@@ -249,6 +295,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         height: var_height,
         meanLuminance: var_meanLuminance,
         shadowLiftApplied: var_shadowLiftApplied,
+        aiAutoLightApplied: var_aiAutoLightApplied,
         processingMs: var_processingMs);
   }
 
@@ -304,15 +351,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
+  void sse_decode_unit(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
   }
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
   }
 
   @protected
@@ -324,6 +376,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.height, serializer);
     sse_encode_f_32(self.meanLuminance, serializer);
     sse_encode_f_32(self.shadowLiftApplied, serializer);
+    sse_encode_bool(self.aiAutoLightApplied, serializer);
     sse_encode_u_64(self.processingMs, serializer);
   }
 
@@ -381,8 +434,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
+  void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
   }
 }

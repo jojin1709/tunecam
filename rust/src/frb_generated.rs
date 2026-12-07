@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.7.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -232177238;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1522362304;
 
 // Section: executor
 
@@ -114,6 +114,39 @@ fn wire__crate__api__enhance_photo_sync_impl(
         },
     )
 }
+fn wire__crate__api__init_ai_model_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "init_ai_model",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_model_bytes = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::init_ai_model(api_model_bytes)?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: dart2rust
 
@@ -122,6 +155,13 @@ impl SseDecode for String {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <Vec<u8>>::sse_decode(deserializer);
         return String::from_utf8(inner).unwrap();
+    }
+}
+
+impl SseDecode for bool {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u8().unwrap() != 0
     }
 }
 
@@ -134,6 +174,7 @@ impl SseDecode for crate::api::EnhanceOutput {
         let mut var_height = <u32>::sse_decode(deserializer);
         let mut var_meanLuminance = <f32>::sse_decode(deserializer);
         let mut var_shadowLiftApplied = <f32>::sse_decode(deserializer);
+        let mut var_aiAutoLightApplied = <bool>::sse_decode(deserializer);
         let mut var_processingMs = <u64>::sse_decode(deserializer);
         return crate::api::EnhanceOutput {
             enhanced_bytes: var_enhancedBytes,
@@ -142,6 +183,7 @@ impl SseDecode for crate::api::EnhanceOutput {
             height: var_height,
             mean_luminance: var_meanLuminance,
             shadow_lift_applied: var_shadowLiftApplied,
+            ai_auto_light_applied: var_aiAutoLightApplied,
             processing_ms: var_processingMs,
         };
     }
@@ -207,11 +249,9 @@ impl SseDecode for u8 {
     }
 }
 
-impl SseDecode for bool {
+impl SseDecode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_u8().unwrap() != 0
-    }
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
 fn pde_ffi_dispatcher_primary_impl(
@@ -224,6 +264,7 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__enhance_photo_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__init_ai_model_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -253,6 +294,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::EnhanceOutput {
             self.height.into_into_dart().into_dart(),
             self.mean_luminance.into_into_dart().into_dart(),
             self.shadow_lift_applied.into_into_dart().into_dart(),
+            self.ai_auto_light_applied.into_into_dart().into_dart(),
             self.processing_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -294,6 +336,13 @@ impl SseEncode for String {
     }
 }
 
+impl SseEncode for bool {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u8(self as _).unwrap();
+    }
+}
+
 impl SseEncode for crate::api::EnhanceOutput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -303,6 +352,7 @@ impl SseEncode for crate::api::EnhanceOutput {
         <u32>::sse_encode(self.height, serializer);
         <f32>::sse_encode(self.mean_luminance, serializer);
         <f32>::sse_encode(self.shadow_lift_applied, serializer);
+        <bool>::sse_encode(self.ai_auto_light_applied, serializer);
         <u64>::sse_encode(self.processing_ms, serializer);
     }
 }
@@ -369,11 +419,9 @@ impl SseEncode for u8 {
     }
 }
 
-impl SseEncode for bool {
+impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_u8(self as _).unwrap();
-    }
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
 }
 
 #[cfg(not(target_family = "wasm"))]

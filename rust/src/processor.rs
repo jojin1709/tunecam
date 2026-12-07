@@ -144,6 +144,7 @@ pub fn enhance_photo(
             height,
             mean_luminance: 0.0,
             shadow_lift_applied: 0.0,
+            ai_auto_light_applied: false,
             processing_ms: start.elapsed().as_millis() as u64,
         });
     }
@@ -172,11 +173,39 @@ pub fn enhance_photo(
         });
 
     // Safeguard 3: Adaptive histogram exposure check.
-    let stats = analyze_luminance_histogram(&y_buf, &cfg);
+    let mut stats = analyze_luminance_histogram(&y_buf, &cfg);
 
-    // Safeguard 5 (computed early so CLAHE, color, and sharpening can all respect faces):
+    // Safeguard 5 (computed early so AI Auto-Light, CLAHE, color, and sharpening all respect faces):
     // Feathered YCbCr skin-tone probability mask.
     let skin_mask = compute_feathered_skin_mask(&y_buf, &cb_buf, &cr_buf, width, height);
+
+    // Phase 2 Hybrid Neural Auto-Light (Zero-DCE++ via pure-Rust tract-onnx):
+    // Only triggers on dark / underexposed / backlit photos so well-lit shots never blow out.
+    let mut ai_auto_light_applied = false;
+    let is_dark_scene = stats.mean_luma < 0.44 || stats.p50 < 0.40;
+    if is_dark_scene && crate::ai::is_ai_model_loaded() {
+        let boost_scale = ((0.48 - stats.mean_luma) / 0.25).clamp(0.45, 1.0);
+        if let Ok(ai_rgb) = crate::ai::apply_zero_dce_curves(&orig_rgb, &skin_mask, boost_scale) {
+            let ai_raw = ai_rgb.as_raw();
+            y_buf
+                .par_iter_mut()
+                .zip(cb_buf.par_iter_mut())
+                .zip(cr_buf.par_iter_mut())
+                .enumerate()
+                .for_each(|(i, ((y_out, cb_out), cr_out))| {
+                    let idx = i * 3;
+                    let r = ai_raw[idx] as f32;
+                    let g = ai_raw[idx + 1] as f32;
+                    let b = ai_raw[idx + 2] as f32;
+                    *y_out = 0.299 * r + 0.587 * g + 0.114 * b;
+                    *cb_out = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+                    *cr_out = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+                });
+            // Dial back classical shadow lift slightly since Zero-DCE++ already lifted darks.
+            stats.adaptive_shadow_lift *= 0.55;
+            ai_auto_light_applied = true;
+        }
+    }
 
     // Apply adaptive shadow lift & highlight rolloff on luminance.
     let mut tone_y = vec![0.0_f32; num_pixels];
@@ -282,6 +311,7 @@ pub fn enhance_photo(
         height,
         mean_luminance: stats.mean_luma,
         shadow_lift_applied: stats.adaptive_shadow_lift * strength,
+        ai_auto_light_applied,
         processing_ms: start.elapsed().as_millis() as u64,
     })
 }
@@ -722,5 +752,30 @@ mod tests {
         assert_eq!(result.height, 96);
         assert!(!result.enhanced_bytes.is_empty());
         assert!(!result.original_bytes.is_empty());
+    }
+
+    #[test]
+    fn test_zero_dce_model_loads_and_enhances_dark_image() {
+        let model_bytes = include_bytes!("../../assets/models/zero_dce.onnx");
+        crate::ai::init_ai_model(model_bytes).expect("Zero-DCE ONNX model should load cleanly");
+
+        // Dark underexposed photo (mean luma ~0.12) should trigger AI Auto-Light.
+        let dark_png = make_test_png(128, 96, 20, 24, 30);
+        let dark_res = enhance_photo(&dark_png, EnhancePreset::Natural, 0.90)
+            .expect("dark photo enhancement should succeed");
+        assert!(
+            dark_res.ai_auto_light_applied,
+            "expected AI Auto-Light to trigger on dark image"
+        );
+        assert!(!dark_res.enhanced_bytes.is_empty());
+
+        // Well-lit daytime photo (mean luma ~0.75) should skip AI Auto-Light.
+        let bright_png = make_test_png(128, 96, 180, 185, 190);
+        let bright_res = enhance_photo(&bright_png, EnhancePreset::Natural, 0.90)
+            .expect("bright photo enhancement should succeed");
+        assert!(
+            !bright_res.ai_auto_light_applied,
+            "expected AI Auto-Light to skip well-lit image"
+        );
     }
 }

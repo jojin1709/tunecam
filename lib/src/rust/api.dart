@@ -7,6 +7,10 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'processor.dart';
 
+/// Initialize the offline Zero-DCE++ neural model once from Flutter asset bytes.
+Future<void> initAiModel({required List<int> modelBytes}) =>
+    RustLib.instance.api.crateApiInitAiModel(modelBytes: modelBytes);
+
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected
 /// preset and strength (0.0 to 1.0).
 EnhanceOutput enhancePhotoSync(
@@ -45,6 +49,9 @@ class EnhanceOutput {
   /// Adaptive shadow lift actually applied (0.0 - 1.0).
   final double shadowLiftApplied;
 
+  /// True when the offline Zero-DCE++ neural low-light model was triggered.
+  final bool aiAutoLightApplied;
+
   /// Total processing duration in milliseconds.
   final BigInt processingMs;
 
@@ -55,6 +62,7 @@ class EnhanceOutput {
     required this.height,
     required this.meanLuminance,
     required this.shadowLiftApplied,
+    required this.aiAutoLightApplied,
     required this.processingMs,
   });
 
@@ -66,6 +74,7 @@ class EnhanceOutput {
       height.hashCode ^
       meanLuminance.hashCode ^
       shadowLiftApplied.hashCode ^
+      aiAutoLightApplied.hashCode ^
       processingMs.hashCode;
 
   @override
@@ -79,5 +88,6 @@ class EnhanceOutput {
           height == other.height &&
           meanLuminance == other.meanLuminance &&
           shadowLiftApplied == other.shadowLiftApplied &&
+          aiAutoLightApplied == other.aiAutoLightApplied &&
           processingMs == other.processingMs;
 }
