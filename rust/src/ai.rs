@@ -2,7 +2,7 @@ use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
 use image::imageops::FilterType;
-use image::{DynamicImage, RgbImage};
+use image::RgbImage;
 use rayon::prelude::*;
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
@@ -90,12 +90,7 @@ pub fn apply_zero_dce_curves(
     let in_w = model.in_w as u32;
     let in_h = model.in_h as u32;
 
-    let small = DynamicImage::ImageRgb8(orig_rgb.clone()).resize_exact(
-        in_w,
-        in_h,
-        FilterType::Triangle,
-    );
-    let small_rgb = small.to_rgb8();
+    let small_rgb = image::imageops::resize(orig_rgb, in_w, in_h, FilterType::Triangle);
     let small_raw = small_rgb.as_raw();
 
     let plane_size = model.in_h * model.in_w;

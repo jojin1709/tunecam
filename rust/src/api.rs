@@ -1,6 +1,6 @@
 use crate::ai;
 use crate::frb_generated::StreamSink;
-use crate::processor::{self, EnhancePreset};
+use crate::processor::{self, EnhancePreset, ManualAdjustments};
 
 /// Output returned to Flutter after offline photo enhancement.
 pub struct EnhanceOutput {
@@ -38,6 +38,12 @@ pub fn init_ai_model(model_bytes: Vec<u8>) -> Result<(), String> {
     ai::init_ai_model(&model_bytes)
 }
 
+/// Free cached 4096px intermediate buffers from RAM (call when closing ResultScreen).
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_photo_cache() {
+    processor::clear_photo_cache();
+}
+
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected
 /// preset, strength (0.0 to 1.0), and optional AI Auto-Light toggle.
 #[flutter_rust_bridge::frb(sync)]
@@ -46,18 +52,25 @@ pub fn enhance_photo_sync(
     preset: EnhancePreset,
     strength: f32,
 ) -> Result<EnhanceOutput, String> {
-    processor::enhance_photo(&image_bytes, preset, strength, true)
+    processor::enhance_photo(
+        &image_bytes,
+        preset,
+        strength,
+        true,
+        ManualAdjustments::default(),
+    )
 }
 
-/// Async version of `enhance_photo` with optional AI Auto-Light toggle (uses cached
-/// prepared buffers for instant preset/slider switching).
+/// Async version of `enhance_photo` with optional AI Auto-Light and manual sliders
+/// (uses cached prepared buffers for instant preset/slider switching).
 pub fn enhance_photo(
     image_bytes: Vec<u8>,
     preset: EnhancePreset,
     strength: f32,
     use_ai_auto_light: bool,
+    manual: ManualAdjustments,
 ) -> Result<EnhanceOutput, String> {
-    processor::enhance_photo(&image_bytes, preset, strength, use_ai_auto_light)
+    processor::enhance_photo(&image_bytes, preset, strength, use_ai_auto_light, manual)
 }
 
 /// Streamed version that emits real-time percentage progress (`0..=100`) to Flutter.
@@ -67,6 +80,14 @@ pub fn enhance_photo_with_progress(
     preset: EnhancePreset,
     strength: f32,
     use_ai_auto_light: bool,
+    manual: ManualAdjustments,
 ) -> Result<(), String> {
-    processor::enhance_photo_stream(&sink, &image_bytes, preset, strength, use_ai_auto_light)
+    processor::enhance_photo_stream(
+        &sink,
+        &image_bytes,
+        preset,
+        strength,
+        use_ai_auto_light,
+        manual,
+    )
 }

@@ -35,6 +35,12 @@ class _ResultScreenState extends State<ResultScreen> {
 
   bool _isReprocessing = false;
   bool _isSaving = false;
+  bool _showManual = false;
+
+  double _exposure = 0.0;
+  double _contrast = 0.0;
+  double _warmth = 0.0;
+  double _sharpen = 0.0;
 
   @override
   void initState() {
@@ -45,6 +51,12 @@ class _ResultScreenState extends State<ResultScreen> {
     _useAiAutoLight = widget.initialUseAiAutoLight;
   }
 
+  @override
+  void dispose() {
+    clearPhotoCache();
+    super.dispose();
+  }
+
   Future<void> _reprocess() async {
     setState(() => _isReprocessing = true);
     try {
@@ -53,6 +65,12 @@ class _ResultScreenState extends State<ResultScreen> {
         preset: _preset,
         strength: _strength,
         useAiAutoLight: _useAiAutoLight,
+        manual: ManualAdjustments(
+          exposure: _exposure,
+          contrast: _contrast,
+          warmth: _warmth,
+          sharpen: _sharpen,
+        ),
       );
       if (!mounted) return;
       setState(() => _output = next);
@@ -119,7 +137,7 @@ class _ResultScreenState extends State<ResultScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
             Text(
-              '${_output.width}×${_output.height} • ${_output.processingMs}ms • Face-Safe',
+              '${_output.width}×${_output.height} • ${_output.processingMs}ms • Skin-Safe',
               style: const TextStyle(fontSize: 11, color: Colors.white54),
             ),
           ],
@@ -301,8 +319,59 @@ class _ResultScreenState extends State<ResultScreen> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => setState(() => _showManual = !_showManual),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _showManual
+                                ? const Color(0xFFF5B971)
+                                : Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            'Tune',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _showManual ? Colors.black : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
+                  if (_showManual) ...[
+                    const SizedBox(height: 6),
+                    _ManualSliderRow(
+                      label: 'Exposure',
+                      value: _exposure,
+                      onChanged: (v) => setState(() => _exposure = v),
+                      onChangeEnd: _reprocess,
+                    ),
+                    _ManualSliderRow(
+                      label: 'Contrast',
+                      value: _contrast,
+                      onChanged: (v) => setState(() => _contrast = v),
+                      onChangeEnd: _reprocess,
+                    ),
+                    _ManualSliderRow(
+                      label: 'Warmth',
+                      value: _warmth,
+                      onChanged: (v) => setState(() => _warmth = v),
+                      onChangeEnd: _reprocess,
+                    ),
+                    _ManualSliderRow(
+                      label: 'Sharpen',
+                      value: _sharpen,
+                      onChanged: (v) => setState(() => _sharpen = v),
+                      onChangeEnd: _reprocess,
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -406,6 +475,57 @@ class _PresetChip extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ManualSliderRow extends StatelessWidget {
+  final String label;
+  final double value;
+  final ValueChanged<double> onChanged;
+  final VoidCallback onChangeEnd;
+
+  const _ManualSliderRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    required this.onChangeEnd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 30,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 62,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 11.5, color: Colors.white60),
+            ),
+          ),
+          Expanded(
+            child: Slider(
+              value: value,
+              min: -1.0,
+              max: 1.0,
+              activeColor: const Color(0xFFF5B971),
+              inactiveColor: Colors.white12,
+              onChanged: onChanged,
+              onChangeEnd: (_) => onChangeEnd(),
+            ),
+          ),
+          SizedBox(
+            width: 36,
+            child: Text(
+              '${value >= 0 ? '+' : ''}${(value * 100).round()}',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            ),
+          ),
+        ],
       ),
     );
   }

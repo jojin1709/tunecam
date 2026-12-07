@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.7.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 105977664;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 972754743;
 
 // Section: executor
 
@@ -45,6 +45,37 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__clear_photo_cache_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "clear_photo_cache",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Result::<_, ()>::Ok({
+                    crate::api::clear_photo_cache();
+                })?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__enhance_photo_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -71,6 +102,7 @@ fn wire__crate__api__enhance_photo_impl(
             let api_preset = <crate::processor::EnhancePreset>::sse_decode(&mut deserializer);
             let api_strength = <f32>::sse_decode(&mut deserializer);
             let api_use_ai_auto_light = <bool>::sse_decode(&mut deserializer);
+            let api_manual = <crate::processor::ManualAdjustments>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -79,6 +111,7 @@ fn wire__crate__api__enhance_photo_impl(
                         api_preset,
                         api_strength,
                         api_use_ai_auto_light,
+                        api_manual,
                     )?;
                     Ok(output_ok)
                 })())
@@ -149,6 +182,7 @@ fn wire__crate__api__enhance_photo_with_progress_impl(
             let api_preset = <crate::processor::EnhancePreset>::sse_decode(&mut deserializer);
             let api_strength = <f32>::sse_decode(&mut deserializer);
             let api_use_ai_auto_light = <bool>::sse_decode(&mut deserializer);
+            let api_manual = <crate::processor::ManualAdjustments>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -158,6 +192,7 @@ fn wire__crate__api__enhance_photo_with_progress_impl(
                         api_preset,
                         api_strength,
                         api_use_ai_auto_light,
+                        api_manual,
                     )?;
                     Ok(output_ok)
                 })())
@@ -311,6 +346,22 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for crate::processor::ManualAdjustments {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_exposure = <f32>::sse_decode(deserializer);
+        let mut var_contrast = <f32>::sse_decode(deserializer);
+        let mut var_warmth = <f32>::sse_decode(deserializer);
+        let mut var_sharpen = <f32>::sse_decode(deserializer);
+        return crate::processor::ManualAdjustments {
+            exposure: var_exposure,
+            contrast: var_contrast,
+            warmth: var_warmth,
+            sharpen: var_sharpen,
+        };
+    }
+}
+
 impl SseDecode for Option<crate::api::EnhanceOutput> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -357,9 +408,9 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__enhance_photo_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__enhance_photo_with_progress_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__init_ai_model_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__enhance_photo_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__enhance_photo_with_progress_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__init_ai_model_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -372,7 +423,8 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__enhance_photo_sync_impl(ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__clear_photo_cache_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__enhance_photo_sync_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -439,6 +491,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::EnhanceProgress>
     for crate::api::EnhanceProgress
 {
     fn into_into_dart(self) -> crate::api::EnhanceProgress {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::processor::ManualAdjustments {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.exposure.into_into_dart().into_dart(),
+            self.contrast.into_into_dart().into_dart(),
+            self.warmth.into_into_dart().into_dart(),
+            self.sharpen.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::processor::ManualAdjustments
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::processor::ManualAdjustments>
+    for crate::processor::ManualAdjustments
+{
+    fn into_into_dart(self) -> crate::processor::ManualAdjustments {
         self
     }
 }
@@ -534,6 +609,16 @@ impl SseEncode for Vec<u8> {
         for item in self {
             <u8>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::processor::ManualAdjustments {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f32>::sse_encode(self.exposure, serializer);
+        <f32>::sse_encode(self.contrast, serializer);
+        <f32>::sse_encode(self.warmth, serializer);
+        <f32>::sse_encode(self.sharpen, serializer);
     }
 }
 

@@ -11,6 +11,9 @@ import 'processor.dart';
 Future<void> initAiModel({required List<int> modelBytes}) =>
     RustLib.instance.api.crateApiInitAiModel(modelBytes: modelBytes);
 
+/// Free cached 4096px intermediate buffers from RAM (call when closing ResultScreen).
+void clearPhotoCache() => RustLib.instance.api.crateApiClearPhotoCache();
+
 /// Enhance raw photo bytes (JPEG/PNG/WebP) 100% offline using the selected
 /// preset, strength (0.0 to 1.0), and optional AI Auto-Light toggle.
 EnhanceOutput enhancePhotoSync(
@@ -20,30 +23,34 @@ EnhanceOutput enhancePhotoSync(
     RustLib.instance.api.crateApiEnhancePhotoSync(
         imageBytes: imageBytes, preset: preset, strength: strength);
 
-/// Async version of `enhance_photo` with optional AI Auto-Light toggle (uses cached
-/// prepared buffers for instant preset/slider switching).
+/// Async version of `enhance_photo` with optional AI Auto-Light and manual sliders
+/// (uses cached prepared buffers for instant preset/slider switching).
 Future<EnhanceOutput> enhancePhoto(
         {required List<int> imageBytes,
         required EnhancePreset preset,
         required double strength,
-        required bool useAiAutoLight}) =>
+        required bool useAiAutoLight,
+        required ManualAdjustments manual}) =>
     RustLib.instance.api.crateApiEnhancePhoto(
         imageBytes: imageBytes,
         preset: preset,
         strength: strength,
-        useAiAutoLight: useAiAutoLight);
+        useAiAutoLight: useAiAutoLight,
+        manual: manual);
 
 /// Streamed version that emits real-time percentage progress (`0..=100`) to Flutter.
 Stream<EnhanceProgress> enhancePhotoWithProgress(
         {required List<int> imageBytes,
         required EnhancePreset preset,
         required double strength,
-        required bool useAiAutoLight}) =>
+        required bool useAiAutoLight,
+        required ManualAdjustments manual}) =>
     RustLib.instance.api.crateApiEnhancePhotoWithProgress(
         imageBytes: imageBytes,
         preset: preset,
         strength: strength,
-        useAiAutoLight: useAiAutoLight);
+        useAiAutoLight: useAiAutoLight,
+        manual: manual);
 
 /// Output returned to Flutter after offline photo enhancement.
 class EnhanceOutput {

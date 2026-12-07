@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.7.0';
 
   @override
-  int get rustContentHash => 105977664;
+  int get rustContentHash => 972754743;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -78,11 +78,14 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  void crateApiClearPhotoCache();
+
   Future<EnhanceOutput> crateApiEnhancePhoto(
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength,
-      required bool useAiAutoLight});
+      required bool useAiAutoLight,
+      required ManualAdjustments manual});
 
   EnhanceOutput crateApiEnhancePhotoSync(
       {required List<int> imageBytes,
@@ -93,7 +96,8 @@ abstract class RustLibApi extends BaseApi {
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength,
-      required bool useAiAutoLight});
+      required bool useAiAutoLight,
+      required ManualAdjustments manual});
 
   Future<void> crateApiInitAiModel({required List<int> modelBytes});
 }
@@ -107,11 +111,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  void crateApiClearPhotoCache() {
+    return handler.executeSync(SyncTask(
+      callFfi: () {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: null,
+      ),
+      constMeta: kCrateApiClearPhotoCacheConstMeta,
+      argValues: [],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiClearPhotoCacheConstMeta => const TaskConstMeta(
+        debugName: "clear_photo_cache",
+        argNames: [],
+      );
+
+  @override
   Future<EnhanceOutput> crateApiEnhancePhoto(
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength,
-      required bool useAiAutoLight}) {
+      required bool useAiAutoLight,
+      required ManualAdjustments manual}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
@@ -119,22 +146,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_enhance_preset(preset, serializer);
         sse_encode_f_32(strength, serializer);
         sse_encode_bool(useAiAutoLight, serializer);
+        sse_encode_box_autoadd_manual_adjustments(manual, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 1, port: port_);
+            funcId: 2, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_enhance_output,
         decodeErrorData: sse_decode_String,
       ),
       constMeta: kCrateApiEnhancePhotoConstMeta,
-      argValues: [imageBytes, preset, strength, useAiAutoLight],
+      argValues: [imageBytes, preset, strength, useAiAutoLight, manual],
       apiImpl: this,
     ));
   }
 
   TaskConstMeta get kCrateApiEnhancePhotoConstMeta => const TaskConstMeta(
         debugName: "enhance_photo",
-        argNames: ["imageBytes", "preset", "strength", "useAiAutoLight"],
+        argNames: [
+          "imageBytes",
+          "preset",
+          "strength",
+          "useAiAutoLight",
+          "manual"
+        ],
       );
 
   @override
@@ -148,7 +182,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_prim_u_8_loose(imageBytes, serializer);
         sse_encode_enhance_preset(preset, serializer);
         sse_encode_f_32(strength, serializer);
-        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
+        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_enhance_output,
@@ -170,7 +204,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       {required List<int> imageBytes,
       required EnhancePreset preset,
       required double strength,
-      required bool useAiAutoLight}) {
+      required bool useAiAutoLight,
+      required ManualAdjustments manual}) {
     final sink = RustStreamSink<EnhanceProgress>();
     unawaited(handler.executeNormal(NormalTask(
       callFfi: (port_) {
@@ -180,15 +215,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_enhance_preset(preset, serializer);
         sse_encode_f_32(strength, serializer);
         sse_encode_bool(useAiAutoLight, serializer);
+        sse_encode_box_autoadd_manual_adjustments(manual, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 3, port: port_);
+            funcId: 4, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
         decodeErrorData: sse_decode_String,
       ),
       constMeta: kCrateApiEnhancePhotoWithProgressConstMeta,
-      argValues: [sink, imageBytes, preset, strength, useAiAutoLight],
+      argValues: [sink, imageBytes, preset, strength, useAiAutoLight, manual],
       apiImpl: this,
     )));
     return sink.stream;
@@ -202,7 +238,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "imageBytes",
           "preset",
           "strength",
-          "useAiAutoLight"
+          "useAiAutoLight",
+          "manual"
         ],
       );
 
@@ -213,7 +250,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_list_prim_u_8_loose(modelBytes, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 4, port: port_);
+            funcId: 5, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -259,6 +296,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EnhanceOutput dco_decode_box_autoadd_enhance_output(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_enhance_output(raw);
+  }
+
+  @protected
+  ManualAdjustments dco_decode_box_autoadd_manual_adjustments(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_manual_adjustments(raw);
   }
 
   @protected
@@ -320,6 +363,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  ManualAdjustments dco_decode_manual_adjustments(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ManualAdjustments(
+      exposure: dco_decode_f_32(arr[0]),
+      contrast: dco_decode_f_32(arr[1]),
+      warmth: dco_decode_f_32(arr[2]),
+      sharpen: dco_decode_f_32(arr[3]),
+    );
   }
 
   @protected
@@ -387,6 +444,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ManualAdjustments sse_decode_box_autoadd_manual_adjustments(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_manual_adjustments(deserializer));
+  }
+
+  @protected
   EnhanceOutput sse_decode_enhance_output(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_enhancedBytes = sse_decode_list_prim_u_8_strict(deserializer);
@@ -449,6 +513,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  ManualAdjustments sse_decode_manual_adjustments(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_exposure = sse_decode_f_32(deserializer);
+    var var_contrast = sse_decode_f_32(deserializer);
+    var var_warmth = sse_decode_f_32(deserializer);
+    var var_sharpen = sse_decode_f_32(deserializer);
+    return ManualAdjustments(
+        exposure: var_exposure,
+        contrast: var_contrast,
+        warmth: var_warmth,
+        sharpen: var_sharpen);
   }
 
   @protected
@@ -526,6 +605,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_manual_adjustments(
+      ManualAdjustments self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_manual_adjustments(self, serializer);
+  }
+
+  @protected
   void sse_encode_enhance_output(EnhanceOutput self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(self.enhancedBytes, serializer);
@@ -580,6 +666,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_manual_adjustments(
+      ManualAdjustments self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self.exposure, serializer);
+    sse_encode_f_32(self.contrast, serializer);
+    sse_encode_f_32(self.warmth, serializer);
+    sse_encode_f_32(self.sharpen, serializer);
   }
 
   @protected

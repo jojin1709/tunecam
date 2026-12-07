@@ -61,12 +61,12 @@ class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
                 ),
 
                 // Labels
-                Positioned(
+                const Positioned(
                   top: 12,
                   left: 12,
                   child: _TagBadge(text: 'BEFORE'),
                 ),
-                Positioned(
+                const Positioned(
                   top: 12,
                   right: 12,
                   child: _TagBadge(text: 'AFTER', highlight: true),
@@ -79,7 +79,7 @@ class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
                   bottom: 0,
                   child: Container(
                     width: 2,
-                    color: Colors.white.withOpacity(0.9),
+                    color: Colors.white.withValues(alpha: 0.9),
                   ),
                 ),
 
@@ -95,7 +95,7 @@ class _BeforeAfterSliderState extends State<BeforeAfterSlider> {
                       color: const Color(0xFFF5B971),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.45),
+                          color: Colors.black.withValues(alpha: 0.45),
                           blurRadius: 8,
                         ),
                       ],
@@ -141,8 +141,8 @@ class _TagBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: highlight
-            ? const Color(0xFFF5B971).withOpacity(0.88)
-            : Colors.black.withOpacity(0.6),
+            ? const Color(0xFFF5B971).withValues(alpha: 0.88)
+            : Colors.black.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(

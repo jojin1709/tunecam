@@ -44,6 +44,9 @@ class _CameraScreenState extends State<CameraScreen>
 
   bool _showGrid = true;
   bool _useAiAutoLight = true;
+  int _timerSeconds = 0; // 0, 3, or 10
+  int _countdownRemaining = 0;
+  Timer? _countdownTimer;
   Offset? _focusPoint;
   Timer? _focusTimer;
 
@@ -68,6 +71,7 @@ class _CameraScreenState extends State<CameraScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _focusTimer?.cancel();
+    _countdownTimer?.cancel();
     _progressSub?.cancel();
     _controller?.dispose();
     super.dispose();
@@ -234,14 +238,51 @@ class _CameraScreenState extends State<CameraScreen>
     await _startCamera(_cameras[_selectedCameraIndex]);
   }
 
+  void _cycleTimer() {
+    setState(() {
+      _timerSeconds = switch (_timerSeconds) {
+        0 => 3,
+        3 => 10,
+        _ => 0,
+      };
+    });
+  }
+
   Future<void> _capturePhoto() async {
     final controller = _controller;
     if (controller == null ||
         !controller.value.isInitialized ||
         controller.value.isTakingPicture ||
-        _capturedPreviewBytes != null) {
+        _capturedPreviewBytes != null ||
+        _countdownRemaining > 0) {
       return;
     }
+
+    if (_timerSeconds > 0) {
+      setState(() => _countdownRemaining = _timerSeconds);
+      _countdownTimer?.cancel();
+      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) async {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        if (_countdownRemaining <= 1) {
+          t.cancel();
+          setState(() => _countdownRemaining = 0);
+          await _executeCapture();
+        } else {
+          setState(() => _countdownRemaining--);
+        }
+      });
+      return;
+    }
+
+    await _executeCapture();
+  }
+
+  Future<void> _executeCapture() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
     try {
       final file = await controller.takePicture();
       final bytes = await file.readAsBytes();
@@ -290,6 +331,12 @@ class _CameraScreenState extends State<CameraScreen>
       preset: initialPreset,
       strength: initialStrength,
       useAiAutoLight: _useAiAutoLight,
+      manual: const ManualAdjustments(
+        exposure: 0,
+        contrast: 0,
+        warmth: 0,
+        sharpen: 0,
+      ),
     );
 
     _progressSub?.cancel();
@@ -508,6 +555,29 @@ class _CameraScreenState extends State<CameraScreen>
             ),
           ),
 
+        // Self-timer countdown overlay
+        if (_countdownRemaining > 0)
+          Center(
+            child: Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.black.withValues(alpha: 0.68),
+                border: Border.all(color: const Color(0xFFF5B971), width: 2),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '$_countdownRemaining',
+                style: const TextStyle(
+                  fontSize: 44,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFFF5B971),
+                ),
+              ),
+            ),
+          ),
+
         // Top Controls
         Positioned(
           top: 12,
@@ -583,6 +653,14 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
               ),
               const Spacer(),
+              _CircleIconButton(
+                icon: _timerSeconds == 0
+                    ? Icons.timer_off_outlined
+                    : (_timerSeconds == 3 ? Icons.timer_3 : Icons.timer_10),
+                active: _timerSeconds > 0,
+                onTap: _cycleTimer,
+              ),
+              const SizedBox(width: 8),
               _CircleIconButton(
                 icon: _showGrid ? Icons.grid_on : Icons.grid_off,
                 onTap: () => setState(() => _showGrid = !_showGrid),
@@ -758,14 +836,6 @@ class _CameraScreenState extends State<CameraScreen>
                         style: TextStyle(
                           fontSize: 11,
                           color: Colors.white54,
-                        ),
-                      ),
-                      Text(
-                        'JOJIN JOHN',
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: Colors.white38,
-                          letterSpacing: 0.4,
                         ),
                       ),
                     ],

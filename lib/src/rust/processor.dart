@@ -13,3 +13,35 @@ enum EnhancePreset {
   punchy,
   ;
 }
+
+/// Optional manual fine-tuning adjustments (-1.0 to +1.0, 0.0 = neutral).
+class ManualAdjustments {
+  final double exposure;
+  final double contrast;
+  final double warmth;
+  final double sharpen;
+
+  const ManualAdjustments({
+    required this.exposure,
+    required this.contrast,
+    required this.warmth,
+    required this.sharpen,
+  });
+
+  @override
+  int get hashCode =>
+      exposure.hashCode ^
+      contrast.hashCode ^
+      warmth.hashCode ^
+      sharpen.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ManualAdjustments &&
+          runtimeType == other.runtimeType &&
+          exposure == other.exposure &&
+          contrast == other.contrast &&
+          warmth == other.warmth &&
+          sharpen == other.sharpen;
+}

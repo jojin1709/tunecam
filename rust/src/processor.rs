@@ -27,6 +27,15 @@ pub enum EnhancePreset {
     Punchy,
 }
 
+/// Optional manual fine-tuning adjustments (-1.0 to +1.0, 0.0 = neutral).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ManualAdjustments {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub warmth: f32,
+    pub sharpen: f32,
+}
+
 /// Tunable parameters for each studio preset.
 #[derive(Debug, Clone, Copy)]
 pub struct PresetConfig {
@@ -120,6 +129,13 @@ struct PreparedPhoto {
 
 static PREPARED_CACHE: Mutex<Option<Arc<PreparedPhoto>>> = Mutex::new(None);
 
+/// Explicitly free the cached 4096px working buffers from RAM.
+pub fn clear_photo_cache() {
+    if let Ok(mut guard) = PREPARED_CACHE.lock() {
+        *guard = None;
+    }
+}
+
 fn compute_cache_key(bytes: &[u8], use_ai: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.len().hash(&mut hasher);
@@ -152,6 +168,7 @@ pub fn enhance_photo_stream(
     preset: EnhancePreset,
     strength: f32,
     use_ai_auto_light: bool,
+    manual: ManualAdjustments,
 ) -> Result<(), String> {
     let output = enhance_photo_inner(
         Some(sink),
@@ -159,6 +176,7 @@ pub fn enhance_photo_stream(
         preset,
         strength,
         use_ai_auto_light,
+        manual,
     )?;
     let _ = sink.add(EnhanceProgress {
         percent: 100,
@@ -174,8 +192,16 @@ pub fn enhance_photo(
     preset: EnhancePreset,
     strength: f32,
     use_ai_auto_light: bool,
+    manual: ManualAdjustments,
 ) -> Result<EnhanceOutput, String> {
-    enhance_photo_inner(None, image_bytes, preset, strength, use_ai_auto_light)
+    enhance_photo_inner(
+        None,
+        image_bytes,
+        preset,
+        strength,
+        use_ai_auto_light,
+        manual,
+    )
 }
 
 fn prepare_or_get_cached(
@@ -283,17 +309,31 @@ fn enhance_photo_inner(
     preset: EnhancePreset,
     strength: f32,
     use_ai_auto_light: bool,
+    manual: ManualAdjustments,
 ) -> Result<EnhanceOutput, String> {
     if image_bytes.is_empty() {
         return Err("Input image bytes are empty.".to_string());
     }
     let start = Instant::now();
     let strength = strength.clamp(0.0, 1.0);
-    let cfg = preset.config();
+    let mut cfg = preset.config();
+
+    // Apply user manual fine-tuning adjustments (-1.0..=1.0).
+    let exp_adj = manual.exposure.clamp(-1.0, 1.0);
+    let con_adj = manual.contrast.clamp(-1.0, 1.0);
+    let warm_adj = manual.warmth.clamp(-1.0, 1.0);
+    let sharp_adj = manual.sharpen.clamp(-1.0, 1.0);
+    cfg.clahe_blend = (cfg.clahe_blend + con_adj * 0.28).clamp(0.0, 0.85);
+    cfg.warmth = (cfg.warmth + warm_adj * 0.14).clamp(-0.20, 0.28);
+    cfg.sharpen_amount = (cfg.sharpen_amount + sharp_adj * 0.45).clamp(0.0, 1.25);
 
     let prep = prepare_or_get_cached(sink, image_bytes, use_ai_auto_light)?;
 
-    if strength <= 0.001 {
+    let has_manual = exp_adj.abs() > 0.01
+        || con_adj.abs() > 0.01
+        || warm_adj.abs() > 0.01
+        || sharp_adj.abs() > 0.01;
+    if strength <= 0.001 && !has_manual {
         return Ok(EnhanceOutput {
             enhanced_bytes: prep.original_bytes.clone(),
             original_bytes: prep.original_bytes.clone(),
@@ -314,13 +354,15 @@ fn enhance_photo_inner(
 
     emit_progress(sink, 70, "Enhancing lighting & contrast...");
     let num_pixels = (prep.width as usize) * (prep.height as usize);
+    let exposure_mult = 2.0_f32.powf(exp_adj * 0.85);
     let mut tone_y = vec![0.0_f32; num_pixels];
     tone_y
         .par_iter_mut()
         .zip(prep.base_y.par_iter())
         .for_each(|(out, &y)| {
+            let y_exp = (y * exposure_mult).clamp(0.0, 255.0);
             *out = apply_adaptive_tone_curve(
-                y,
+                y_exp,
                 stats.adaptive_shadow_lift,
                 stats.adaptive_highlight_rolloff,
             );
@@ -500,7 +542,10 @@ pub fn analyze_luminance_histogram(y_buf: &[f32], cfg: &PresetConfig) -> Exposur
     let p95 = percentile(0.95);
     let dynamic_range = (p95 - p05).max(0.01);
 
-    let darkness_factor = ((0.55 - mean_luma) / 0.35).clamp(0.15, 1.45);
+    // Use both mean luminance and median (p50) so backlit scenes (bright sky + dark subject)
+    // still receive proper foreground shadow lift.
+    let effective_luma = mean_luma.min(p50 * 0.65 + mean_luma * 0.35);
+    let darkness_factor = ((0.55 - effective_luma) / 0.35).clamp(0.15, 1.45);
     let adaptive_shadow_lift = (cfg.shadow_lift * darkness_factor).clamp(0.0, 0.70);
 
     let highlight_pressure = ((p95 - 0.72) / 0.25).clamp(0.25, 1.40);
@@ -660,7 +705,9 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Safeguard 5: Compute a feathered YCbCr skin-tone probability mask in [0.0, 1.0].
+/// Safeguard 5: Compute a region-aware, feathered YCbCr skin-tone probability mask in [0.0, 1.0].
+/// Supports light, medium, and deep/dark skin tones, and suppresses isolated noise specks
+/// using a spatial skin-cluster density pass before Gaussian feathering.
 pub fn compute_feathered_skin_mask(
     y_buf: &[f32],
     cb_buf: &[f32],
@@ -679,19 +726,41 @@ pub fn compute_feathered_skin_mask(
             let cb = cb_buf[i];
             let cr = cr_buf[i];
 
-            let y_prob = smoothstep(30.0, 65.0, y);
-            let cb_prob = smoothstep(70.0, 86.0, cb) * (1.0 - smoothstep(120.0, 134.0, cb));
-            let cr_prob = smoothstep(126.0, 138.0, cr) * (1.0 - smoothstep(166.0, 180.0, cr));
+            // Lower Y threshold (16..42) so deep/dark skin tones in shadows are still protected.
+            let y_prob = smoothstep(14.0, 42.0, y);
+            let cb_prob = smoothstep(70.0, 86.0, cb) * (1.0 - smoothstep(122.0, 134.0, cb));
+            let cr_prob = smoothstep(126.0, 138.0, cr) * (1.0 - smoothstep(168.0, 182.0, cr));
+            // Warmth separation (Cr > Cb) excludes cool gray/blue shadows.
+            let warm_sep = smoothstep(4.0, 16.0, cr - cb);
 
-            *m = (y_prob * cb_prob * cr_prob).clamp(0.0, 1.0);
+            *m = (y_prob * cb_prob * cr_prob * warm_sep).clamp(0.0, 1.0);
         });
 
+    // Spatial cluster density pass: blur with a wider radius to measure local skin region
+    // cohesion, then suppress isolated pixel speckles that lack neighboring skin support.
     let min_dim = width.min(height) as f32;
-    let sigma = (min_dim * 0.008).clamp(2.0, 18.0);
-    let img: ImageBuffer<Luma<f32>, Vec<f32>> =
+    let cluster_sigma = (min_dim * 0.022).clamp(3.0, 32.0);
+    let raw_img: ImageBuffer<Luma<f32>, Vec<f32>> =
         ImageBuffer::from_raw(width, height, raw_mask).expect("valid skin mask dimensions");
-    let blurred = gaussian_blur_f32(&img, sigma);
-    blurred.into_raw()
+    let density = gaussian_blur_f32(&raw_img, cluster_sigma);
+    let raw_slice = raw_img.as_raw();
+    let dens_slice = density.as_raw();
+
+    let mut clustered = vec![0.0_f32; num_pixels];
+    clustered
+        .par_iter_mut()
+        .zip(raw_slice.par_iter())
+        .zip(dens_slice.par_iter())
+        .for_each(|((out, &r), &d)| {
+            let region_support = smoothstep(0.12, 0.42, d);
+            *out = (r * region_support).clamp(0.0, 1.0);
+        });
+
+    // Final feathering pass so mask edges are completely borderless.
+    let feather_sigma = (min_dim * 0.008).clamp(2.0, 18.0);
+    let clustered_img: ImageBuffer<Luma<f32>, Vec<f32>> =
+        ImageBuffer::from_raw(width, height, clustered).expect("valid clustered mask dimensions");
+    gaussian_blur_f32(&clustered_img, feather_sigma).into_raw()
 }
 
 /// Safeguard 6: Edge-thresholded unsharp mask on luminance.
@@ -828,8 +897,14 @@ mod tests {
     #[test]
     fn test_end_to_end_enhance_photo() {
         let png_bytes = make_test_png(128, 96, 60, 75, 90);
-        let result = enhance_photo(&png_bytes, EnhancePreset::WarmPortrait, 0.85, true)
-            .expect("enhancement should succeed");
+        let result = enhance_photo(
+            &png_bytes,
+            EnhancePreset::WarmPortrait,
+            0.85,
+            true,
+            ManualAdjustments::default(),
+        )
+        .expect("enhancement should succeed");
 
         assert_eq!(result.width, 128);
         assert_eq!(result.height, 96);
@@ -843,8 +918,14 @@ mod tests {
         crate::ai::init_ai_model(model_bytes).expect("Zero-DCE ONNX model should load cleanly");
 
         let dark_png = make_test_png(128, 96, 20, 24, 30);
-        let dark_res = enhance_photo(&dark_png, EnhancePreset::Natural, 0.90, true)
-            .expect("dark photo enhancement should succeed");
+        let dark_res = enhance_photo(
+            &dark_png,
+            EnhancePreset::Natural,
+            0.90,
+            true,
+            ManualAdjustments::default(),
+        )
+        .expect("dark photo enhancement should succeed");
         assert!(
             dark_res.ai_auto_light_applied,
             "expected AI Auto-Light to trigger on dark image"
@@ -852,11 +933,83 @@ mod tests {
         assert!(!dark_res.enhanced_bytes.is_empty());
 
         let bright_png = make_test_png(128, 96, 180, 185, 190);
-        let bright_res = enhance_photo(&bright_png, EnhancePreset::Natural, 0.90, true)
-            .expect("bright photo enhancement should succeed");
+        let bright_res = enhance_photo(
+            &bright_png,
+            EnhancePreset::Natural,
+            0.90,
+            true,
+            ManualAdjustments::default(),
+        )
+        .expect("bright photo enhancement should succeed");
         assert!(
             !bright_res.ai_auto_light_applied,
             "expected AI Auto-Light to skip well-lit image"
         );
+    }
+
+    #[test]
+    fn test_dark_skin_tone_detected_by_skin_mask() {
+        // Deep/dark skin tone RGB ~(95, 62, 48) -> Y~70, Cb~115, Cr~146
+        let dark_skin_y = vec![70.0_f32; 64 * 64];
+        let dark_skin_cb = vec![115.0_f32; 64 * 64];
+        let dark_skin_cr = vec![146.0_f32; 64 * 64];
+        let mask =
+            compute_feathered_skin_mask(&dark_skin_y, &dark_skin_cb, &dark_skin_cr, 64, 64);
+        let mean_mask: f32 = mask.iter().sum::<f32>() / mask.len() as f32;
+        assert!(
+            mean_mask > 0.65,
+            "expected dark skin tone to be protected, got {mean_mask}"
+        );
+    }
+
+    #[test]
+    fn test_backlit_scene_protects_highlights_and_lifts_shadows() {
+        let mut img = RgbImage::new(128, 96);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            if y < 48 {
+                // Bright backlit sky
+                *px = Rgb([235, 240, 248]);
+            } else {
+                // Dark backlit foreground subject
+                let v = 22 + ((x % 15) as u8);
+                *px = Rgb([v, v + 3, v + 6]);
+            }
+        }
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes)
+            .write_image(img.as_raw(), 128, 96, image::ExtendedColorType::Rgb8)
+            .unwrap();
+
+        let res = enhance_photo(
+            &bytes,
+            EnhancePreset::Natural,
+            0.85,
+            true,
+            ManualAdjustments::default(),
+        )
+        .expect("backlit enhancement should succeed");
+        assert!(
+            res.shadow_lift_applied > 0.03,
+            "expected backlit shadow lift > 0.03, got {}",
+            res.shadow_lift_applied
+        );
+        assert!(!res.enhanced_bytes.is_empty());
+    }
+
+    #[test]
+    fn test_manual_adjustments_and_cache_clearing() {
+        let png_bytes = make_test_png(96, 96, 80, 90, 100);
+        let manual = ManualAdjustments {
+            exposure: 0.4,
+            contrast: 0.3,
+            warmth: 0.25,
+            sharpen: 0.5,
+        };
+        let res = enhance_photo(&png_bytes, EnhancePreset::Natural, 0.8, false, manual)
+            .expect("manual adjustment enhancement should succeed");
+        assert!(!res.enhanced_bytes.is_empty());
+
+        clear_photo_cache();
+        assert!(PREPARED_CACHE.lock().unwrap().is_none());
     }
 }

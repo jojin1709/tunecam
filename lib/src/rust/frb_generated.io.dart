@@ -36,6 +36,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EnhanceOutput dco_decode_box_autoadd_enhance_output(dynamic raw);
 
   @protected
+  ManualAdjustments dco_decode_box_autoadd_manual_adjustments(dynamic raw);
+
+  @protected
   EnhanceOutput dco_decode_enhance_output(dynamic raw);
 
   @protected
@@ -55,6 +58,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  ManualAdjustments dco_decode_manual_adjustments(dynamic raw);
 
   @protected
   EnhanceOutput? dco_decode_opt_box_autoadd_enhance_output(dynamic raw);
@@ -89,6 +95,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SseDeserializer deserializer);
 
   @protected
+  ManualAdjustments sse_decode_box_autoadd_manual_adjustments(
+      SseDeserializer deserializer);
+
+  @protected
   EnhanceOutput sse_decode_enhance_output(SseDeserializer deserializer);
 
   @protected
@@ -108,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  ManualAdjustments sse_decode_manual_adjustments(SseDeserializer deserializer);
 
   @protected
   EnhanceOutput? sse_decode_opt_box_autoadd_enhance_output(
@@ -144,6 +157,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       EnhanceOutput self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_manual_adjustments(
+      ManualAdjustments self, SseSerializer serializer);
+
+  @protected
   void sse_encode_enhance_output(EnhanceOutput self, SseSerializer serializer);
 
   @protected
@@ -165,6 +182,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_manual_adjustments(
+      ManualAdjustments self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_enhance_output(

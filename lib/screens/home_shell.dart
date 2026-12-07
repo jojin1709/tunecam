@@ -66,6 +66,12 @@ class _HomeShellState extends State<HomeShell> {
         preset: activePreset,
         strength: 0.85,
         useAiAutoLight: true,
+        manual: const ManualAdjustments(
+          exposure: 0,
+          contrast: 0,
+          warmth: 0,
+          sharpen: 0,
+        ),
       );
       if (!mounted) return;
       setState(() => _isImporting = false);
@@ -393,8 +399,8 @@ class _HomeShellState extends State<HomeShell> {
                     Expanded(
                       child: _TelemetryItem(
                         icon: Icons.face_retouching_natural,
-                        label: 'Faces',
-                        value: '100% Safe',
+                        label: 'Skin Mask',
+                        value: 'Skin-Safe',
                       ),
                     ),
                   ],
@@ -515,7 +521,7 @@ class _HomeShellState extends State<HomeShell> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'GALLERY',
+                        'RECENT EDITS',
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
@@ -525,7 +531,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                       SizedBox(height: 4),
                       Text(
-                        'Import any phone photo or review recent offline enhancements.',
+                        'This session\'s enhanced photos. Tap + to import from your phone gallery.',
                         style: TextStyle(
                           fontSize: 12.5,
                           color: Colors.white70,
@@ -587,7 +593,7 @@ class _HomeShellState extends State<HomeShell> {
           Row(
             children: [
               const Text(
-                'RECENT CAPTURES',
+                'RECENT EDITS',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
@@ -630,7 +636,7 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'No session captures yet',
+                    'No recent edits yet',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
@@ -762,20 +768,20 @@ class _HomeShellState extends State<HomeShell> {
                 ),
                 SizedBox(height: 4),
                 Text(
-                  'Developed by JOJIN JOHN',
+                  'On-device Rust + Zero-DCE++ processing',
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     color: Color(0xFF6B7280),
                   ),
                 ),
                 SizedBox(height: 14),
                 _SafeguardRow('1. EXIF Orientation Fix (kamadak-exif)'),
-                _SafeguardRow('2. 4096px Memory Protection Cap'),
+                _SafeguardRow('2. 4096px Memory Protection & Cache Freeing'),
                 _SafeguardRow('3. Adaptive Luminance Histogram Check'),
                 _SafeguardRow('4. Zero-DCE++ AI Auto-Light (tract-onnx)'),
                 _SafeguardRow('5. Luminance-Only 8×8 Tiled CLAHE'),
-                _SafeguardRow('6. Feathered YCbCr Skin-Tone Mask'),
+                _SafeguardRow('6. Region-Aware Feathered YCbCr Skin Mask'),
                 _SafeguardRow('7. Edge-Thresholded Unsharp Mask'),
               ],
             ),
@@ -811,7 +817,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
           _NavItem(
             icon: Icons.photo_library_rounded,
-            label: 'Gallery',
+            label: 'Edits',
             selected: _tabIndex == 1,
             onTap: () => setState(() => _tabIndex = 1),
           ),
@@ -843,13 +849,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
 
           _NavItem(
-            icon: Icons.auto_awesome,
-            label: 'Enhance',
-            selected: false,
-            onTap: () => _pickFromGallery(),
-          ),
-          _NavItem(
-            icon: Icons.info_outline_rounded,
+            icon: Icons.tune_rounded,
             label: 'Studio',
             selected: _tabIndex == 2,
             onTap: () => setState(() => _tabIndex = 2),
@@ -992,10 +992,10 @@ class _QuickPresetCard extends StatelessWidget {
                     shape: BoxShape.circle,
                     color: selected ? Colors.white : const Color(0xFFF3F4F6),
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.north_east_rounded,
                     size: 13,
-                    color: const Color(0xFF0F1115),
+                    color: Color(0xFF0F1115),
                   ),
                 ),
               ],

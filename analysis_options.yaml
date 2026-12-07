@@ -1,9 +1,13 @@
+include: package:flutter_lints/flutter.yaml
+
 analyzer:
   exclude:
     - build/**
     - android/**
     - ios/**
-include: package:flutter_lints/flutter.yaml
+    - rust/**
+  errors:
+    deprecated_member_use: ignore
 
 linter:
   rules:
